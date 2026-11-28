@@ -6,23 +6,50 @@ import { useKnittingStore, type LedgerEntry, type LedgerProductSale } from "~/st
 const router = useRouter();
 const store = useKnittingStore();
 
-// 🔒 관리자 인증 체크
+// 🔒 관리자 인증 체크 & 페이지 입장 시 자동 업데이트
 onMounted(async () => {
   store.loadFromLocalStorage();
   if (!store.isAdminLoggedIn) {
     router.push("/admin/login");
     return;
   }
+  // 1. Supabase에서 주문 및 가계부 최신 데이터 동기화
   await store.fetchAdminDataFromSupabase();
+
+  // 2. 페이지 입장 시 전체 주문서를 가계부에 자동 반영 (해당 달 및 전체 달 자동 동기화)
+  await store.importOrdersToLedger("all", { silent: true });
 });
 
 // ==============================================================================
 // 📅 날짜 & 월별 필터 상태
 // ==============================================================================
-const selectedYearMonth = ref<string>("2026-11"); // 'YYYY-MM' 또는 'all'
+const now = new Date();
+const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+const selectedYearMonth = ref<string>(currentYM); // 'YYYY-MM' 또는 'all'
 const specificDateFilter = ref<string>(""); // 'YYYY-MM-DD' 특정 일자 검색
 const activeCategoryFilter = ref<string>("all"); // 'all' | 'income' | '재료비' | '포장비' | '기타지출'
 const searchQuery = ref<string>("");
+
+// 등록된 데이터(가계부 + 주문서) 기반 유효한 월 목록 동적 산출
+const availableMonths = computed(() => {
+  const months = new Set<string>();
+  for (const e of store.ledgerEntries) {
+    if (e.date) {
+      const ym = e.date.trim().replace(/\./g, "-").slice(0, 7);
+      if (ym.match(/^\d{4}-\d{2}$/)) months.add(ym);
+    }
+  }
+  for (const o of store.orders) {
+    const d = o.createdAtTimestamp ? new Date(o.createdAtTimestamp) : parseSafeDate(o.createdAt);
+    if (!isNaN(d.getTime())) {
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      months.add(ym);
+    }
+  }
+  const n = new Date();
+  months.add(`${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}`);
+  return Array.from(months).sort();
+});
 
 // 일자 검색 초기화
 const clearDateFilter = () => {
@@ -46,7 +73,7 @@ watch(specificDateFilter, (newDate) => {
 const prevMonth = () => {
   clearDateFilter();
   if (selectedYearMonth.value === "all") {
-    selectedYearMonth.value = "2026-11";
+    selectedYearMonth.value = currentYM;
     return;
   }
   const [year, month] = selectedYearMonth.value.split("-").map(Number);
@@ -62,7 +89,7 @@ const prevMonth = () => {
 const nextMonth = () => {
   clearDateFilter();
   if (selectedYearMonth.value === "all") {
-    selectedYearMonth.value = "2026-11";
+    selectedYearMonth.value = currentYM;
     return;
   }
   const [year, month] = selectedYearMonth.value.split("-").map(Number);
@@ -75,9 +102,10 @@ const nextMonth = () => {
   selectedYearMonth.value = `${newYear}-${newMonth.toString().padStart(2, "0")}`;
 };
 
-const setMonth = (ym: string) => {
+const setMonth = async (ym: string) => {
   clearDateFilter();
   selectedYearMonth.value = ym;
+  await store.importOrdersToLedger(ym, { silent: true });
 };
 
 // ==============================================================================
@@ -400,13 +428,9 @@ const handleDelete = (entry: LedgerEntry) => {
   );
 };
 
-// 🛍️ 쇼핑몰 온라인 주문서 자동 연동
-const handleImportOrders = () => {
-  if (selectedYearMonth.value === "all") {
-    store.showAlert("특정 월(예: 2026-11)을 선택하신 후 주문서 자동 반영을 진행해주세요.", { type: "info" });
-    return;
-  }
-  store.importOrdersToLedger(selectedYearMonth.value);
+// 🛍️ 쇼핑몰 온라인 주문서 자동/수동 연동
+const handleImportOrders = async () => {
+  await store.importOrdersToLedger(selectedYearMonth.value);
 };
 </script>
 
@@ -427,7 +451,7 @@ const handleImportOrders = () => {
         </div>
 
         <div class="header-right">
-          <button type="button" class="btn-import-orders" @click="handleImportOrders" title="온라인 주문서에서 이번 달 매출을 자동으로 가져옵니다">
+          <button type="button" class="btn-import-orders" @click="handleImportOrders" title="온라인 주문서에서 매출을 자동으로 가져옵니다">
             <i class="material-icons">sync</i>
             <span>쇼핑몰 주문서 연동</span>
           </button>
@@ -462,20 +486,14 @@ const handleImportOrders = () => {
             <!-- 빠른 이동 칩 -->
             <div class="quick-month-chips">
               <button
+                v-for="ym in availableMonths"
+                :key="ym"
                 type="button"
                 class="chip-btn"
-                :class="{ active: selectedYearMonth === '2026-10' && !specificDateFilter }"
-                @click="setMonth('2026-10')"
+                :class="{ active: selectedYearMonth === ym && !specificDateFilter }"
+                @click="setMonth(ym)"
               >
-                2026년 10월
-              </button>
-              <button
-                type="button"
-                class="chip-btn"
-                :class="{ active: selectedYearMonth === '2026-11' && !specificDateFilter }"
-                @click="setMonth('2026-11')"
-              >
-                2026년 11월
+                {{ ym.split('-')[0] }}년 {{ ym.split('-')[1] }}월
               </button>
               <button
                 type="button"

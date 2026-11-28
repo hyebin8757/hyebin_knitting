@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { useRouter } from "vue-router";
-import { useKnittingStore, type OrderItem, type RefundItem, type InquiryItem, type ProductItem } from "~/stores/useKnittingStore";
+import { useKnittingStore, type OrderItem, type RefundItem, type InquiryItem, type ProductItem, type BuyerGiftRecord } from "~/stores/useKnittingStore";
 import AdminOrderEditModal from "~/components/AdminOrderEditModal.vue";
 import AdminProductModal from "~/components/AdminProductModal.vue";
 
@@ -55,13 +55,226 @@ const handleResetProducts = () => {
   store.resetProductsToDefault();
 };
 
-// 탭: 'orders' | 'products' | 'notices' | 'refunds' | 'inquiries' | 'reviews' | 'settings' (스토어와 양방향 연동)
+// 탭: 'orders' | 'products' | 'notices' | 'refunds' | 'inquiries' | 'reviews' | 'buyers' | 'settings' (스토어와 양방향 연동)
 const currentTab = computed({
   get: () => store.adminActiveTab,
-  set: (val: "orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "settings") => {
+  set: (val: "orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "buyers" | "settings") => {
     store.switchAdminTab(val);
   },
 });
+
+// ==============================================================================
+// 🎁 구매자 통계 & 단골 사은품 관리 상태
+// ==============================================================================
+const buyerMinPurchaseCount = ref<number>(2);
+const buyerGiftFilter = ref<"all" | "pending" | "given">("all");
+const buyerSearchQuery = ref<string>("");
+const expandedBuyerKey = ref<string | null>(null);
+
+if (typeof window !== "undefined") {
+  const savedMin = localStorage.getItem("knitting_buyer_min_count");
+  if (savedMin && !isNaN(Number(savedMin)) && Number(savedMin) >= 1) {
+    buyerMinPurchaseCount.value = Number(savedMin);
+  }
+}
+
+watch(buyerMinPurchaseCount, (val) => {
+  const safeVal = Math.max(1, Number(val) || 1);
+  if (safeVal !== val) buyerMinPurchaseCount.value = safeVal;
+  if (typeof window !== "undefined") {
+    localStorage.setItem("knitting_buyer_min_count", String(safeVal));
+  }
+});
+
+interface BuyerStatItem {
+  buyerKey: string;
+  buyerName: string;
+  phone: string;
+  instagramId: string;
+  orderCount: number;
+  totalSpent: number;
+  totalQuantity: number;
+  lastOrderDate: string;
+  lastOrderTs: number;
+  itemSummary: string;
+  orders: OrderItem[];
+}
+
+const buyerStats = computed<BuyerStatItem[]>(() => {
+  const map = new Map<string, {
+    buyerKey: string;
+    buyerName: string;
+    phone: string;
+    instagramId: string;
+    orderCount: number;
+    totalSpent: number;
+    totalQuantity: number;
+    lastOrderDate: string;
+    lastOrderTs: number;
+    productCounts: Record<string, number>;
+    orders: OrderItem[];
+  }>();
+
+  for (const ord of store.orders) {
+    if (ord.status === "cancelled") continue;
+
+    const cleanPhone = (ord.phone || "").replace(/[^0-9]/g, "");
+    const key = cleanPhone.length >= 4 ? cleanPhone : (ord.buyerName || ord.id).trim();
+    const ts = ord.createdAtTimestamp || 0;
+
+    if (!map.has(key)) {
+      map.set(key, {
+        buyerKey: key,
+        buyerName: ord.buyerName || "알 수 없음",
+        phone: ord.phone || "",
+        instagramId: ord.instagramId || "",
+        orderCount: 0,
+        totalSpent: 0,
+        totalQuantity: 0,
+        lastOrderDate: ord.createdAt || "",
+        lastOrderTs: ts,
+        productCounts: {},
+        orders: [],
+      });
+    }
+
+    const entry = map.get(key)!;
+    entry.orderCount += 1;
+    entry.totalSpent += Number(ord.totalAmount) || 0;
+    entry.orders.push(ord);
+
+    if (ts >= entry.lastOrderTs) {
+      entry.lastOrderTs = ts;
+      entry.lastOrderDate = ord.createdAt || entry.lastOrderDate;
+      if (ord.buyerName) entry.buyerName = ord.buyerName;
+      if (ord.instagramId) entry.instagramId = ord.instagramId;
+      if (ord.phone) entry.phone = ord.phone;
+    }
+
+    for (const item of ord.items || []) {
+      const q = Number(item.quantity) || 1;
+      entry.totalQuantity += q;
+      const pName = item.productName || "상품";
+      entry.productCounts[pName] = (entry.productCounts[pName] || 0) + q;
+    }
+  }
+
+  return Array.from(map.values())
+    .map((b) => {
+      const topProducts = Object.entries(b.productCounts)
+        .sort((a, z) => z[1] - a[1])
+        .map(([name, qty]) => `${name} ${qty}개`)
+        .join(", ");
+      const sortedOrders = [...b.orders].sort((a, z) => (z.createdAtTimestamp || 0) - (a.createdAtTimestamp || 0));
+      return {
+        buyerKey: b.buyerKey,
+        buyerName: b.buyerName,
+        phone: b.phone,
+        instagramId: b.instagramId,
+        orderCount: b.orderCount,
+        totalSpent: b.totalSpent,
+        totalQuantity: b.totalQuantity,
+        lastOrderDate: b.lastOrderDate,
+        lastOrderTs: b.lastOrderTs,
+        itemSummary: topProducts || "상품 정보 없음",
+        orders: sortedOrders,
+      };
+    })
+    .sort((a, b) => {
+      if (b.orderCount !== a.orderCount) return b.orderCount - a.orderCount;
+      return b.totalSpent - a.totalSpent;
+    });
+});
+
+const eligibleBuyers = computed(() => {
+  const minCount = Math.max(1, Number(buyerMinPurchaseCount.value) || 1);
+  return buyerStats.value.filter((b) => b.orderCount >= minCount);
+});
+
+const eligibleBuyersCount = computed(() => eligibleBuyers.value.length);
+const givenGiftBuyersCount = computed(() =>
+  eligibleBuyers.value.filter((b) => !!store.buyerGifts[b.buyerKey]?.giftGiven).length
+);
+const pendingGiftBuyersCount = computed(() =>
+  eligibleBuyers.value.filter((b) => !store.buyerGifts[b.buyerKey]?.giftGiven).length
+);
+
+const filteredBuyers = computed(() => {
+  let list = eligibleBuyers.value;
+  if (buyerGiftFilter.value === "pending") {
+    list = list.filter((b) => !store.buyerGifts[b.buyerKey]?.giftGiven);
+  } else if (buyerGiftFilter.value === "given") {
+    list = list.filter((b) => !!store.buyerGifts[b.buyerKey]?.giftGiven);
+  }
+
+  if (buyerSearchQuery.value.trim()) {
+    const q = buyerSearchQuery.value.trim().toLowerCase();
+    list = list.filter(
+      (b) =>
+        b.buyerName.toLowerCase().includes(q) ||
+        b.phone.toLowerCase().includes(q) ||
+        b.instagramId.toLowerCase().includes(q) ||
+        b.itemSummary.toLowerCase().includes(q)
+    );
+  }
+  return list;
+});
+
+const toggleBuyerExpand = (key: string) => {
+  expandedBuyerKey.value = expandedBuyerKey.value === key ? null : key;
+};
+
+const quickToggleGift = async (buyer: BuyerStatItem) => {
+  const existing = store.buyerGifts[buyer.buyerKey];
+  const nextGiven = !existing?.giftGiven;
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  await store.saveBuyerGift({
+    buyerKey: buyer.buyerKey,
+    buyerName: buyer.buyerName,
+    phone: buyer.phone,
+    instagramId: buyer.instagramId,
+    giftGiven: nextGiven,
+    giftName: existing?.giftName || "단골 감사 사은품",
+    giftGivenAt: nextGiven ? (existing?.giftGivenAt || todayStr) : "",
+    memo: existing?.memo || "",
+  });
+};
+
+// 사은품 상세 설정 모달 상태
+const isGiftModalOpen = ref(false);
+const editingGiftForm = ref<BuyerGiftRecord>({
+  buyerKey: "",
+  buyerName: "",
+  phone: "",
+  instagramId: "",
+  giftGiven: true,
+  giftName: "단골 감사 사은품",
+  giftGivenAt: "",
+  memo: "",
+});
+
+const openGiftModal = (buyer: BuyerStatItem) => {
+  const existing = store.buyerGifts[buyer.buyerKey];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  editingGiftForm.value = {
+    buyerKey: buyer.buyerKey,
+    buyerName: buyer.buyerName,
+    phone: buyer.phone,
+    instagramId: buyer.instagramId,
+    giftGiven: existing ? existing.giftGiven : true,
+    giftName: existing?.giftName || "단골 감사 사은품",
+    giftGivenAt: existing?.giftGivenAt || todayStr,
+    memo: existing?.memo || "",
+  };
+  isGiftModalOpen.value = true;
+};
+
+const saveGiftModal = async () => {
+  if (!editingGiftForm.value.buyerKey) return;
+  await store.saveBuyerGift({ ...editingGiftForm.value });
+  isGiftModalOpen.value = false;
+};
 
 // 📢 공지 & 주문안내 관리 폼 상태 (이미지 2~5번)
 const noticesForm = ref({
@@ -929,6 +1142,16 @@ const handleLogout = () => {
           <i class="material-icons">photo_camera</i>
           <span>리뷰 관리</span>
           <span class="tab-badge">{{ store.reviews.length }}</span>
+        </button>
+
+        <button
+          class="tab-btn"
+          :class="{ active: currentTab === 'buyers' }"
+          @click="currentTab = 'buyers'"
+        >
+          <i class="material-icons">card_giftcard</i>
+          <span>구매자 통계·사은품</span>
+          <span v-if="eligibleBuyersCount > 0" class="tab-badge bg-pink">{{ eligibleBuyersCount }}</span>
         </button>
 
         <button
@@ -1847,6 +2070,215 @@ const handleLogout = () => {
         </div>
       </div>
 
+      <!-- 탭 4-2: 구매자 통계 & 단골 사은품 관리 -->
+      <div v-if="currentTab === 'buyers'" class="tab-panel">
+        <div class="buyers-stats-header-card">
+          <div class="buyers-threshold-box">
+            <div class="threshold-title-row">
+              <span class="threshold-icon">🏆</span>
+              <div>
+                <h3 class="threshold-title">단골 구매자 통계 &amp; 사은품 대상 설정</h3>
+                <p class="threshold-sub">취소 주문을 제외한 동일 구매자(연락처 기준) 누적 구매 횟수를 자동으로 집계합니다.</p>
+              </div>
+            </div>
+
+            <div class="threshold-controls">
+              <div class="threshold-stepper-wrap">
+                <span class="stepper-label">기준 구매 횟수:</span>
+                <div class="threshold-stepper">
+                  <button
+                    type="button"
+                    class="step-btn"
+                    @click="buyerMinPurchaseCount = Math.max(1, buyerMinPurchaseCount - 1)"
+                  >-</button>
+                  <input
+                    v-model.number="buyerMinPurchaseCount"
+                    type="number"
+                    min="1"
+                    class="step-input font-mono"
+                  />
+                  <span class="step-unit">회 이상</span>
+                  <button
+                    type="button"
+                    class="step-btn"
+                    @click="buyerMinPurchaseCount = buyerMinPurchaseCount + 1"
+                  >+</button>
+                </div>
+              </div>
+
+              <div class="quick-threshold-chips">
+                <button
+                  v-for="cnt in [1, 2, 3, 5]"
+                  :key="cnt"
+                  type="button"
+                  class="q-chip"
+                  :class="{ active: buyerMinPurchaseCount === cnt }"
+                  @click="buyerMinPurchaseCount = cnt"
+                >
+                  {{ cnt === 1 ? '전체 (1회+)' : `${cnt}회 이상` }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="buyers-kpi-strip">
+            <div class="b-kpi-item">
+              <span class="b-kpi-lbl">총 누적 구매자</span>
+              <span class="b-kpi-val font-mono">{{ buyerStats.length }}명</span>
+            </div>
+            <div class="b-kpi-item highlight-pink">
+              <span class="b-kpi-lbl">{{ buyerMinPurchaseCount }}회 이상 달성</span>
+              <span class="b-kpi-val font-mono text-pink">{{ eligibleBuyersCount }}명</span>
+            </div>
+            <div class="b-kpi-item highlight-amber">
+              <span class="b-kpi-lbl">사은품 미지급</span>
+              <span class="b-kpi-val font-mono text-amber">{{ pendingGiftBuyersCount }}명</span>
+            </div>
+            <div class="b-kpi-item highlight-green">
+              <span class="b-kpi-lbl">사은품 지급 완료</span>
+              <span class="b-kpi-val font-mono text-green">{{ givenGiftBuyersCount }}명</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 필터 & 검색 바 -->
+        <div class="panel-header buyers-filter-bar">
+          <div class="filter-chips">
+            <button
+              class="chip"
+              :class="{ active: buyerGiftFilter === 'all' }"
+              @click="buyerGiftFilter = 'all'"
+            >
+              전체 대상 ({{ eligibleBuyersCount }})
+            </button>
+            <button
+              class="chip"
+              :class="{ active: buyerGiftFilter === 'pending' }"
+              @click="buyerGiftFilter = 'pending'"
+            >
+              🎁 미지급자만 ({{ pendingGiftBuyersCount }})
+            </button>
+            <button
+              class="chip"
+              :class="{ active: buyerGiftFilter === 'given' }"
+              @click="buyerGiftFilter = 'given'"
+            >
+              ✅ 지급 완료 ({{ givenGiftBuyersCount }})
+            </button>
+          </div>
+
+          <div class="search-box">
+            <i class="material-icons">search</i>
+            <input
+              v-model="buyerSearchQuery"
+              type="text"
+              placeholder="구매자명, 연락처, 인스타, 상품 검색..."
+            />
+          </div>
+        </div>
+
+        <!-- 빈 상태 -->
+        <div v-if="filteredBuyers.length === 0" class="empty-panel">
+          <span class="empty-emoji">🎁</span>
+          <p>설정하신 조건({{ buyerMinPurchaseCount }}회 이상 구매)에 해당하는 구매자가 없습니다.</p>
+        </div>
+
+        <!-- 구매자 통계 카드 목록 -->
+        <div v-else class="buyers-list">
+          <div
+            v-for="buyer in filteredBuyers"
+            :key="buyer.buyerKey"
+            class="buyer-stat-card"
+            :class="{ 'is-gift-given': !!store.buyerGifts[buyer.buyerKey]?.giftGiven }"
+          >
+            <div class="buyer-card-main">
+              <div class="buyer-info-col">
+                <div class="buyer-name-row">
+                  <span class="buyer-name">{{ buyer.buyerName }}</span>
+                  <span class="buyer-count-badge font-mono">총 {{ buyer.orderCount }}회 구매</span>
+                  <span class="buyer-spent-badge font-mono">누적 {{ buyer.totalSpent.toLocaleString() }}원</span>
+                  <span v-if="store.buyerGifts[buyer.buyerKey]?.giftGiven" class="gift-status-pill given">
+                    🎁 사은품 지급완료
+                  </span>
+                  <span v-else class="gift-status-pill pending">
+                    사은품 미지급
+                  </span>
+                </div>
+
+                <div class="buyer-meta-row">
+                  <span v-if="buyer.phone">📞 {{ buyer.phone }}</span>
+                  <span v-if="buyer.instagramId">📱 {{ buyer.instagramId }}</span>
+                  <span>📦 총 {{ buyer.totalQuantity }}개 상품</span>
+                  <span>🕒 최근 구매: {{ buyer.lastOrderDate }}</span>
+                </div>
+
+                <div class="buyer-items-summary">
+                  <strong>구매 상품:</strong> {{ buyer.itemSummary }}
+                </div>
+
+                <!-- 지급된 사은품 정보 표시 -->
+                <div v-if="store.buyerGifts[buyer.buyerKey]?.giftGiven" class="gift-detail-box">
+                  <span class="gift-detail-name">
+                    🎀 <strong>{{ store.buyerGifts[buyer.buyerKey].giftName || '단골 감사 사은품' }}</strong>
+                  </span>
+                  <span v-if="store.buyerGifts[buyer.buyerKey].giftGivenAt" class="gift-detail-date font-mono">
+                    ({{ store.buyerGifts[buyer.buyerKey].giftGivenAt }} 지급)
+                  </span>
+                  <span v-if="store.buyerGifts[buyer.buyerKey].memo" class="gift-detail-memo">
+                    · {{ store.buyerGifts[buyer.buyerKey].memo }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="buyer-actions-col">
+                <button
+                  type="button"
+                  class="btn-gift-toggle"
+                  :class="{ given: !!store.buyerGifts[buyer.buyerKey]?.giftGiven }"
+                  @click="quickToggleGift(buyer)"
+                >
+                  <i class="material-icons">{{ store.buyerGifts[buyer.buyerKey]?.giftGiven ? 'check_circle' : 'card_giftcard' }}</i>
+                  <span>{{ store.buyerGifts[buyer.buyerKey]?.giftGiven ? '지급 완료 (해제)' : '사은품 지급 처리' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn-gift-config"
+                  @click="openGiftModal(buyer)"
+                >
+                  <i class="material-icons">edit_note</i>
+                  <span>사은품·메모 설정</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn-expand-orders"
+                  @click="toggleBuyerExpand(buyer.buyerKey)"
+                >
+                  <span>주문 내역 ({{ buyer.orders.length }})</span>
+                  <i class="material-icons">{{ expandedBuyerKey === buyer.buyerKey ? 'expand_less' : 'expand_more' }}</i>
+                </button>
+              </div>
+            </div>
+
+            <!-- 확장: 해당 구매자의 주문 이력 -->
+            <div v-if="expandedBuyerKey === buyer.buyerKey" class="buyer-orders-history">
+              <div
+                v-for="ord in buyer.orders"
+                :key="ord.id"
+                class="history-order-row"
+              >
+                <span class="h-id font-mono">#{{ ord.id }}</span>
+                <span class="h-date">{{ ord.createdAt }}</span>
+                <span class="h-items">{{ (ord.items || []).map(i => `${i.productName} x${i.quantity}`).join(', ') }}</span>
+                <span class="h-amt font-mono">{{ ord.totalAmount.toLocaleString() }}원</span>
+                <span class="h-status" :style="{ color: store.getStatusColor(ord.status) }">
+                  {{ store.getStatusLabel(ord.status) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 탭 5: 휴대폰 알림 & 상점 설정 -->
       <div v-if="currentTab === 'settings'" class="tab-panel">
         <div class="settings-grid">
@@ -2077,6 +2509,58 @@ const handleLogout = () => {
       v-model="isProductModalOpen"
       :product="selectedProductToEdit"
     />
+
+    <!-- 🎁 사은품 지급 상세 설정 모달 -->
+    <div v-if="isGiftModalOpen" class="gift-modal-overlay" @click.self="isGiftModalOpen = false">
+      <div class="gift-modal-card">
+        <div class="gift-modal-header">
+          <h3>🎁 사은품 지급 설정 — {{ editingGiftForm.buyerName }}님</h3>
+          <button type="button" class="gift-modal-close" @click="isGiftModalOpen = false">
+            <i class="material-icons">close</i>
+          </button>
+        </div>
+
+        <div class="gift-modal-body">
+          <div class="gift-form-row">
+            <label class="gift-checkbox-label">
+              <input v-model="editingGiftForm.giftGiven" type="checkbox" />
+              <span>사은품 지급 완료 상태로 표시</span>
+            </label>
+          </div>
+
+          <div class="gift-form-row">
+            <label>사은품 이름</label>
+            <input
+              v-model="editingGiftForm.giftName"
+              type="text"
+              placeholder="예: 미니 리본 핀, 뜨개 키링, 2회차 감사 사은품"
+            />
+          </div>
+
+          <div class="gift-form-row">
+            <label>지급 일자</label>
+            <input
+              v-model="editingGiftForm.giftGivenAt"
+              type="date"
+            />
+          </div>
+
+          <div class="gift-form-row">
+            <label>관리자 메모</label>
+            <textarea
+              v-model="editingGiftForm.memo"
+              rows="2"
+              placeholder="예: 3번째 주문 배송 시 함께 동봉 완료"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="gift-modal-footer">
+          <button type="button" class="btn-gift-cancel" @click="isGiftModalOpen = false">취소</button>
+          <button type="button" class="btn-gift-save" @click="saveGiftModal">저장하기</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -5109,6 +5593,499 @@ input:checked + .slider:before {
 
   .kpi-value {
     font-size: 1rem;
+  }
+}
+
+/* ==========================================================================
+ * 🎁 구매자 통계 & 단골 사은품 관리 스타일
+ * ========================================================================== */
+.buyers-stats-header-card {
+  background: #ffffff;
+  border: 1px solid #ebdcd0;
+  border-radius: 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.buyers-threshold-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.threshold-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.threshold-icon {
+  font-size: 1.8rem;
+  background: #fff1f2;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.threshold-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.threshold-sub {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: #7b6b67;
+}
+
+.threshold-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.threshold-stepper-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepper-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #4a3e3d;
+}
+
+.threshold-stepper {
+  display: inline-flex;
+  align-items: center;
+  background: #faf7f2;
+  border: 1.5px solid #e2d2c5;
+  border-radius: 12px;
+  padding: 3px 6px;
+  gap: 4px;
+}
+
+.step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: #ffffff;
+  color: #2b1f1d;
+  font-weight: 800;
+  font-size: 1rem;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.step-btn:hover {
+  background: #ff4d6d;
+  color: #ffffff;
+}
+
+.step-input {
+  width: 44px;
+  text-align: center;
+  border: none;
+  background: transparent;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: #ff4d6d;
+  outline: none;
+}
+
+.step-unit {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #6d5e5b;
+  padding-right: 4px;
+}
+
+.quick-threshold-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.q-chip {
+  background: #faf7f2;
+  border: 1px solid #e2d2c5;
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #6d5e5b;
+  cursor: pointer;
+}
+
+.q-chip.active {
+  background: #fff0f3;
+  border-color: #ff4d6d;
+  color: #ff4d6d;
+}
+
+.buyers-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.b-kpi-item {
+  background: #faf7f2;
+  border: 1px solid #ebdcd0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.b-kpi-item.highlight-pink { background: #fff5f7; border-color: #ffd6de; }
+.b-kpi-item.highlight-amber { background: #fffbeb; border-color: #fde68a; }
+.b-kpi-item.highlight-green { background: #f0fdf4; border-color: #bbf7d0; }
+
+.b-kpi-lbl {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #6d5e5b;
+}
+
+.b-kpi-val {
+  font-size: 1.2rem;
+  font-weight: 900;
+  color: #2b1f1d;
+}
+
+.buyers-filter-bar {
+  margin-bottom: 14px;
+}
+
+.buyers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-stat-card {
+  background: #ffffff;
+  border: 1.5px solid #ebdcd0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  transition: box-shadow 0.15s ease;
+}
+
+.buyer-stat-card.is-gift-given {
+  border-color: #bbf7d0;
+  background: linear-gradient(135deg, #ffffff 0%, #f6fef9 100%);
+}
+
+.buyer-card-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.buyer-info-col {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.buyer-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-name {
+  font-size: 1.12rem;
+  font-weight: 900;
+  color: #2b1f1d;
+}
+
+.buyer-count-badge {
+  background: #ff4d6d;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 10px;
+}
+
+.buyer-spent-badge {
+  background: #faf7f2;
+  border: 1px solid #e2d2c5;
+  color: #4a3e3d;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 10px;
+}
+
+.gift-status-pill {
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 10px;
+}
+
+.gift-status-pill.given {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.gift-status-pill.pending {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.buyer-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: #6d5e5b;
+}
+
+.buyer-items-summary {
+  font-size: 0.84rem;
+  color: #3f3230;
+  background: #faf7f2;
+  padding: 6px 10px;
+  border-radius: 10px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.gift-detail-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: #166534;
+  background: #dcfce7;
+  padding: 6px 10px;
+  border-radius: 10px;
+  width: fit-content;
+}
+
+.buyer-actions-col {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-gift-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: none;
+  background: #ff4d6d;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-gift-toggle.given {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.btn-gift-toggle i,
+.btn-gift-config i,
+.btn-expand-orders i {
+  font-size: 16px;
+}
+
+.btn-gift-config,
+.btn-expand-orders {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid #e2d2c5;
+  background: #ffffff;
+  color: #4a3e3d;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-gift-config:hover,
+.btn-expand-orders:hover {
+  background: #faf7f2;
+}
+
+.buyer-orders-history {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2d2c5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-order-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  background: #faf7f2;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+.h-id { font-weight: 700; color: #2b1f1d; }
+.h-date { color: #7b6b67; }
+.h-items { flex: 1; color: #3f3230; min-width: 140px; }
+.h-amt { font-weight: 800; color: #2b1f1d; }
+.h-status { font-weight: 800; }
+
+/* 사은품 상세 설정 모달 */
+.gift-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 15, 14, 0.55);
+  backdrop-filter: blur(4px);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.gift-modal-card {
+  background: #ffffff;
+  border-radius: 22px;
+  width: 100%;
+  max-width: 440px;
+  overflow: hidden;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.2);
+}
+
+.gift-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f0e6e0;
+}
+
+.gift-modal-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.gift-modal-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #7b6b67;
+  display: flex;
+}
+
+.gift-modal-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gift-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gift-form-row label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #4a3e3d;
+}
+
+.gift-checkbox-label {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem !important;
+  cursor: pointer;
+}
+
+.gift-form-row input[type="text"],
+.gift-form-row input[type="date"],
+.gift-form-row textarea {
+  border: 1.5px solid #e2d2c5;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.88rem;
+  outline: none;
+}
+
+.gift-form-row input:focus,
+.gift-form-row textarea:focus {
+  border-color: #ff4d6d;
+}
+
+.gift-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  background: #faf7f2;
+  border-top: 1px solid #f0e6e0;
+}
+
+.btn-gift-cancel {
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid #e2d2c5;
+  background: #ffffff;
+  color: #4a3e3d;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-gift-save {
+  padding: 8px 18px;
+  border-radius: 10px;
+  border: none;
+  background: #ff4d6d;
+  color: #ffffff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .buyers-kpi-strip {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 </style>

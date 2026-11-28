@@ -114,6 +114,17 @@ export interface OrderItem {
   adminNotes?: string; // 📝 관리자 전용 내부 메모
 }
 
+export interface BuyerGiftRecord {
+  buyerKey: string;
+  buyerName: string;
+  phone?: string;
+  instagramId?: string;
+  giftGiven: boolean;
+  giftName: string;
+  giftGivenAt?: string;
+  memo?: string;
+}
+
 export interface RefundItem {
   id: string;
   orderId: string;
@@ -525,18 +536,21 @@ export const useKnittingStore = defineStore("knittingStore", () => {
   // 📊 공방 가계부 상태
   const ledgerEntries = ref<LedgerEntry[]>([...INITIAL_LEDGER_ENTRIES]);
 
+  // 🎁 단골 구매자 사은품 지급 상태
+  const buyerGifts = ref<Record<string, BuyerGiftRecord>>({});
+
   // 🚚 배송 방식 목록 상태 (관리자가 직접 추가·수정·삭제 가능)
   const shippingOptions = ref<ShippingOptionItem[]>([...DEFAULT_SHIPPING_OPTIONS]);
 
   // 관리자 인증 & 설정
   const isAdminLoggedIn = ref<boolean>(false);
-  const adminActiveTab = ref<"orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "settings">("orders");
+  const adminActiveTab = ref<"orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "buyers" | "settings">("orders");
   const adminScrollTrigger = ref<number>(0);
 
   // 📢 사용자 페이지 공지 및 주문 안내 문구 상태 (2~5번 이미지)
   const siteNotices = ref<SiteNotices>({ ...DEFAULT_SITE_NOTICES });
 
-  const switchAdminTab = (tab: "orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "settings") => {
+  const switchAdminTab = (tab: "orders" | "products" | "notices" | "refunds" | "inquiries" | "reviews" | "buyers" | "settings") => {
     adminActiveTab.value = tab;
     adminScrollTrigger.value++;
   };
@@ -840,6 +854,19 @@ export const useKnittingStore = defineStore("knittingStore", () => {
         ledgerEntries.value = [...INITIAL_LEDGER_ENTRIES];
       }
       safeSetItem("knitting_ledger_entries", ledgerEntries.value);
+
+      // 🎁 단골 구매자 사은품 지급 기록 불러오기
+      const storedBuyerGifts = localStorage.getItem("knitting_buyer_gifts");
+      if (storedBuyerGifts) {
+        try {
+          const parsed = JSON.parse(storedBuyerGifts);
+          if (parsed && typeof parsed === "object") {
+            buyerGifts.value = parsed;
+          }
+        } catch (e) {
+          buyerGifts.value = {};
+        }
+      }
 
       // 팝업 관련 로컬 스토리지 정리
       localStorage.removeItem("knitting_popup_notice");
@@ -1175,6 +1202,32 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       } catch (legCatch) {
         console.warn("[Supabase] Ledger sync fallback to local storage:", legCatch);
       }
+
+      // (6) 단골 구매자 사은품 지급 기록 동기화 (Supabase 테이블이 있는 경우)
+      try {
+        const { data: giftData, error: giftErr } = await client
+          .from("knitting_buyer_gifts")
+          .select("*");
+        if (!giftErr && giftData && Array.isArray(giftData)) {
+          const map: Record<string, BuyerGiftRecord> = {};
+          for (const row of giftData) {
+            map[row.buyer_key] = {
+              buyerKey: row.buyer_key,
+              buyerName: row.buyer_name,
+              phone: row.phone || "",
+              instagramId: row.instagram_id || "",
+              giftGiven: !!row.gift_given,
+              giftName: row.gift_name || "단골 감사 사은품",
+              giftGivenAt: row.gift_given_at || "",
+              memo: row.memo || "",
+            };
+          }
+          buyerGifts.value = map;
+          safeSetItem("knitting_buyer_gifts", buyerGifts.value);
+        }
+      } catch (giftCatch) {
+        console.warn("[Supabase] Buyer gifts sync fallback to local storage:", giftCatch);
+      }
     } catch (err) {
       console.warn("[Supabase] Admin data sync notice:", err);
     }
@@ -1335,6 +1388,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     safeSetItem("knitting_reviews", reviews.value);
     safeSetItem("knitting_notifications", notifications.value);
     safeSetItem("knitting_ledger_entries", ledgerEntries.value);
+    safeSetItem("knitting_buyer_gifts", buyerGifts.value);
   };
 
   // 🔔 알림 모달 관리 메서드들
@@ -2693,47 +2747,169 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     return true;
   };
 
-  const importOrdersToLedger = (yearMonth: string) => {
-    const validOrders = orders.value.filter((o) => {
+  const importOrdersToLedger = async (yearMonth?: string, options?: { silent?: boolean }) => {
+    // 1. orders.value에서 유효한 주문 필터링 (취소된 주문 제외)
+    const targetOrders = orders.value.filter((o) => {
       if (o.status === "cancelled") return false;
-      const orderDate = o.createdAt?.slice(0, 7) || new Date().toISOString().slice(0, 7);
-      return orderDate === yearMonth;
+      if (!yearMonth || yearMonth === "all") return true;
+
+      let d: Date;
+      if (o.createdAtTimestamp && !isNaN(Number(o.createdAtTimestamp))) {
+        d = new Date(Number(o.createdAtTimestamp));
+      } else if (o.createdAt) {
+        d = parseSafeDate(o.createdAt);
+      } else {
+        d = new Date();
+      }
+      if (isNaN(d.getTime())) d = new Date();
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      return ym === yearMonth;
     });
 
     let addedCount = 0;
-    for (const ord of validOrders) {
-      const exists = ledgerEntries.value.some((e) => e.orderId === ord.id);
-      if (!exists) {
+    const newDbEntries: any[] = [];
+
+    for (const ord of targetOrders) {
+      let d: Date;
+      if (ord.createdAtTimestamp && !isNaN(Number(ord.createdAtTimestamp))) {
+        d = new Date(Number(ord.createdAtTimestamp));
+      } else if (ord.createdAt) {
+        d = parseSafeDate(ord.createdAt);
+      } else {
+        d = new Date();
+      }
+      if (isNaN(d.getTime())) d = new Date();
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+      // 1) orderId 매칭 또는 id 매칭
+      const existingEntry = ledgerEntries.value.find(
+        (e) => e.orderId === ord.id || e.id === `leg-ord-${ord.id}`
+      );
+
+      // 2) orderId는 없지만 같은 날짜, 같은 금액, '판매수입'인 수기 등록 내역이 있다면 중복 생성하지 않고 orderId만 연결
+      const matchingManualEntry = !existingEntry ? ledgerEntries.value.find(
+        (e) => !e.orderId && e.type === "income" && e.date === dateStr && e.amount === ord.totalAmount
+      ) : null;
+
+      if (matchingManualEntry) {
+        matchingManualEntry.orderId = ord.id;
+        const client = getSupabase();
+        if (client) {
+          client.from("knitting_ledger_entries").update({ order_id: ord.id }).eq("id", matchingManualEntry.id).then();
+        }
+      } else if (!existingEntry) {
         const prodList: LedgerProductSale[] = (ord.items || []).map((i) => ({
           name: i.productName,
           quantity: i.quantity,
         }));
         const prodSummary = prodList.map((p) => `${p.name} ${p.quantity}개`).join(", ");
+        const entryId = `leg-ord-${ord.id}`;
         const entry: LedgerEntry = {
-          id: `leg-ord-${ord.id}`,
-          date: ord.createdAt?.slice(0, 10) || `${yearMonth}-01`,
+          id: entryId,
+          date: dateStr,
           type: "income",
           category: "판매수입",
           title: `[주문서 #${ord.id.slice(0, 8)}] ${ord.buyerName}님`,
           merchant: "온라인 쇼핑몰",
           amount: ord.totalAmount,
-          memo: `상품: ${prodSummary} (${ord.shippingType || "배송비 포함"})`,
+          memo: `상품: ${prodSummary}${ord.shippingType ? ` (${ord.shippingType})` : ""}`,
           orderId: ord.id,
           products: prodList,
-          createdAt: ord.createdAt || new Date().toISOString(),
+          createdAt: new Date(ord.createdAtTimestamp || d.getTime()).toISOString(),
         };
+
         ledgerEntries.value.unshift(entry);
         addedCount++;
+
+        newDbEntries.push({
+          id: entry.id,
+          date: entry.date,
+          type: entry.type,
+          category: entry.category,
+          title: entry.title,
+          merchant: entry.merchant || null,
+          amount: entry.amount,
+          memo: entry.memo || null,
+          order_id: entry.orderId || null,
+          products: entry.products || [],
+          created_at: entry.createdAt,
+        });
+      }
+    }
+
+    // 3) 취소된 주문이 가계부에 남아있다면 자동 정리
+    const cancelledOrderIds = new Set(orders.value.filter((o) => o.status === "cancelled").map((o) => o.id));
+    if (cancelledOrderIds.size > 0) {
+      const toRemove = ledgerEntries.value.filter((e) => e.orderId && cancelledOrderIds.has(e.orderId));
+      if (toRemove.length > 0) {
+        ledgerEntries.value = ledgerEntries.value.filter((e) => !e.orderId || !cancelledOrderIds.has(e.orderId));
+        const client = getSupabase();
+        if (client) {
+          for (const rem of toRemove) {
+            client.from("knitting_ledger_entries").delete().eq("id", rem.id).then();
+          }
+        }
+      }
+    }
+
+    // 4) Supabase 클라우드 DB에 일괄 영구 저장!
+    if (newDbEntries.length > 0) {
+      try {
+        const client = getSupabase();
+        if (client) {
+          await client.from("knitting_ledger_entries").upsert(newDbEntries);
+        }
+      } catch (e) {
+        console.warn("[Supabase] Batch ledger insert error:", e);
       }
     }
 
     if (addedCount > 0) {
       saveToLocalStorage();
-      showToast(`${addedCount}건의 쇼핑몰 주문이 가계부 수입에 연동되었습니다! 🎉`);
-    } else {
-      showToast("이미 모든 이번 달 주문이 가계부에 반영되어 있습니다.");
+      if (!options?.silent) {
+        showToast(`${addedCount}건의 주문이 가계부 수입에 연동되었습니다! 🎉`);
+      }
+    } else if (!options?.silent) {
+      showToast("이미 모든 주문이 가계부에 반영되어 있습니다.");
     }
     return addedCount;
+  };
+
+  // ==============================================================================
+  // 🎁 단골 구매자 사은품 지급 기록 관리 액션
+  // ==============================================================================
+  const saveBuyerGift = async (record: BuyerGiftRecord) => {
+    buyerGifts.value = {
+      ...buyerGifts.value,
+      [record.buyerKey]: { ...record },
+    };
+    saveToLocalStorage();
+
+    try {
+      const client = getSupabase();
+      if (client) {
+        await client.from("knitting_buyer_gifts").upsert({
+          buyer_key: record.buyerKey,
+          buyer_name: record.buyerName,
+          phone: record.phone || null,
+          instagram_id: record.instagramId || null,
+          gift_given: record.giftGiven,
+          gift_name: record.giftName || "단골 감사 사은품",
+          gift_given_at: record.giftGivenAt || null,
+          memo: record.memo || null,
+          updated_at: new Date().toISOString(),
+        });
+      }
+    } catch (e) {
+      console.warn("[Supabase] Buyer gift save fallback to local storage:", e);
+    }
+
+    if (record.giftGiven) {
+      showToast(`'${record.buyerName}'님 사은품 지급 처리가 완료되었습니다! 🎁`);
+    } else {
+      showToast(`'${record.buyerName}'님 사은품 지급 상태가 해제되었습니다.`);
+    }
+    return true;
   };
 
   return {
@@ -2748,6 +2924,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     siteNotices,
     shippingOptions,
     ledgerEntries,
+    buyerGifts,
     isAdminLoggedIn,
     adminActiveTab,
     adminScrollTrigger,
@@ -2821,5 +2998,6 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     updateLedgerEntry,
     deleteLedgerEntry,
     importOrdersToLedger,
+    saveBuyerGift,
   };
 });

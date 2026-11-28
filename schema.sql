@@ -353,3 +353,33 @@ INSERT INTO public.knitting_ledger_entries (id, date, type, category, title, mer
     ('leg-inc-1117-1', '2026-11-17', 'income', '판매수입', '복숭아', '온라인/인스타', 12000, '', '[{"name":"복숭아","quantity":1}]'::jsonb),
     ('leg-inc-1117-2', '2026-11-17', 'income', '판매수입', '복숭아 / 딸기 / 레몬', '온라인/인스타', 28500, '', '[{"name":"복숭아","quantity":1},{"name":"딸기","quantity":1},{"name":"레몬","quantity":1}]'::jsonb)
 ON CONFLICT (id) DO NOTHING;
+
+-- ==============================================================================
+-- 🎁 9. 단골 구매자 사은품 지급 관리 테이블 (knitting_buyer_gifts)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.knitting_buyer_gifts (
+    buyer_key VARCHAR(150) PRIMARY KEY,
+    buyer_name VARCHAR(100) NOT NULL,
+    phone VARCHAR(50),
+    instagram_id VARCHAR(100),
+    gift_given BOOLEAN DEFAULT TRUE,
+    gift_name VARCHAR(200) DEFAULT '단골 감사 사은품',
+    gift_given_at VARCHAR(50),
+    memo TEXT,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.knitting_buyer_gifts ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    DROP POLICY IF EXISTS "Public full access knitting_buyer_gifts" ON public.knitting_buyer_gifts;
+    CREATE POLICY "Public full access knitting_buyer_gifts" ON public.knitting_buyer_gifts FOR ALL TO public USING (true) WITH CHECK (true);
+END $$;
+
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.knitting_buyer_gifts;
+EXCEPTION
+    WHEN OTHERS THEN NULL;
+END $$;
