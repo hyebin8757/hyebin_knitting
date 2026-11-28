@@ -41,7 +41,7 @@ const nuxtConfig: any = {
       htmlAttrs: {
         lang: "ko",
       },
-      title: "혜빈이와 먼작콩",
+      title: "먼작콩 뜨개상점",
       charset: "utf-8",
       viewport:
         "width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1, viewport-fit=cover",
@@ -50,18 +50,17 @@ const nuxtConfig: any = {
         {
           hid: "description",
           name: "description",
-          content: "혜빈이와 먼작콩",
+          content: "먼작콩 뜨개상점 | 치이카와 앉은누이 전용 뜨개옷",
         },
         {
           hid: "og:title",
           property: "og:title",
-          content: "혜빈이와 먼작콩",
+          content: "먼작콩 뜨개상점",
         },
-        { hid: "og:image", property: "og:image", content: "/image_og3.png" },
         {
           hid: "og:description",
           property: "og:description",
-          content: "먼작콩의 뜨개 이야기",
+          content: "치이카와 앉은누이 전용 뜨개옷",
         },
         { hid: "og:type", property: "og:type", content: "website" },
       ],

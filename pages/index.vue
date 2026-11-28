@@ -67,16 +67,6 @@ const handleQuickLookup = () => {
             <i class="material-icons">shopping_bag</i>
             <span>뜨개옷 주문서 작성하기</span>
           </nuxt-link>
-          <!-- 포토 후기 버튼 (추후 적용 예정으로 숨김 처리)
-          <nuxt-link to="/reviews" class="btn-hero-secondary">
-            <i class="material-icons">photo_camera</i>
-            <span>생생 포토 후기 ({{ store.reviews.length }})</span>
-          </nuxt-link>
-          -->
-          <button type="button" class="btn-hero-outline" @click="store.isFeedbackModalOpen = true">
-            <i class="material-icons">support_agent</i>
-            <span>의견 / 제작 문의하기</span>
-          </button>
         </div>
       </div>
     </section>
@@ -278,7 +268,7 @@ const handleQuickLookup = () => {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin: 0 0 22px;
+  margin: 0 0 18px;
   text-align: center;
 }
 
@@ -315,29 +305,41 @@ const handleQuickLookup = () => {
 
 .hero-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   justify-content: center;
+  align-items: center;
+  width: auto;
+  margin-top: 2px;
 }
 
 .btn-hero-primary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   background: linear-gradient(135deg, #ff758f 0%, #ff4d6d 100%);
   color: #ffffff;
-  font-size: 1rem;
-  font-weight: 800;
-  padding: 14px 28px;
-  border-radius: 16px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  padding: 10px 22px;
+  border-radius: 999px;
   text-decoration: none;
-  box-shadow: 0 6px 20px rgba(255, 77, 109, 0.35);
-  transition: all 0.2s;
+  box-shadow: 0 4px 14px rgba(255, 77, 109, 0.28);
+  transition: all 0.2s ease;
+  letter-spacing: -0.2px;
+}
+
+.btn-hero-primary .material-icons {
+  font-size: 1.15rem;
 }
 
 .btn-hero-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(255, 77, 109, 0.45);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(255, 77, 109, 0.38);
+}
+
+.btn-hero-primary:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(255, 77, 109, 0.22);
 }
 
 .btn-hero-secondary {
@@ -813,27 +815,25 @@ const handleQuickLookup = () => {
   }
 
   .hero-actions {
-    flex-direction: column;
-    width: 100%;
-    gap: 8px;
+    width: auto;
+    margin-top: 4px;
+    gap: 0;
   }
 
   .hero-actions a,
   .hero-actions button {
-    width: 100%;
+    width: auto;
     justify-content: center;
   }
 
   .btn-hero-primary {
-    padding: 13px 18px;
-    font-size: 0.95rem;
-    border-radius: 14px;
+    padding: 9px 20px;
+    font-size: 0.85rem;
+    border-radius: 999px;
   }
 
-  .btn-hero-outline {
-    padding: 12px 18px;
-    font-size: 0.88rem;
-    border-radius: 14px;
+  .btn-hero-primary .material-icons {
+    font-size: 1.05rem;
   }
 
   .notices-grid {

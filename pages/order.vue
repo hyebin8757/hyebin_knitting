@@ -541,7 +541,6 @@ const resetForNewOrder = () => {
         <div class="form-section-card">
           <div class="field-label-row">
             <label class="field-label" for="b-phone">연락처 <span class="req">*</span></label>
-            <span class="field-sub">배송 기사님 및 알림톡 수신용</span>
           </div>
           <input
             id="b-phone"
@@ -564,7 +563,7 @@ const resetForNewOrder = () => {
             v-model="form.address"
             rows="3"
             class="form-textarea"
-            placeholder="일반 택배: 도로명 주소 + 동호수 기재&#10;반값/알뜰택배: GS25 강남역삼점 (점포명 필수)"
+            placeholder="일반 택배: 도로명 주소 + 동호수 기재&#10;반값/알뜰택배: CU 계산역점 (점포명 필수)"
             required
           ></textarea>
         </div>
@@ -618,9 +617,9 @@ const resetForNewOrder = () => {
                 @click.stop
               >
                 <div class="options-checklist-header">
-                  <span class="options-title-badge">종류 선택 (체크)</span>
+                  <span class="options-title-badge">종류 선택</span>
                   <span v-if="getQuantity(product.id) > 0" class="options-selected-sum font-mono">
-                    총 {{ getQuantity(product.id) }}개 선택됨
+                    {{ getQuantity(product.id) }}개 선택
                   </span>
                 </div>
 
@@ -752,8 +751,7 @@ const resetForNewOrder = () => {
           <div class="selected-details-head">
             <span class="details-notice-icon">🧶</span>
             <div class="details-notice-title-box">
-              <h4 class="details-notice-title">선택하신 상품의 맞춤제작·핏 안내</h4>
-              <p class="details-notice-sub">특별한 옵션(귀뚫린 버전 등) 요청 시 아래 [배송 시 요청사항]란에 적어주세요!</p>
+              <h4 class="details-notice-title">선택하신 상품의 안내</h4>
             </div>
           </div>
           <div class="selected-details-list">
@@ -774,7 +772,7 @@ const resetForNewOrder = () => {
         <!-- 필드 7: 배송 시 요청사항 / 기타 메모 -->
         <div class="form-section-card">
           <label class="field-label" for="b-memo">배송 시 요청사항 / 기타 메모</label>
-          <span class="field-sub">예: 문 앞에 놓아주세요, 복숭아 세라 색상(파랑/분홍) 등</span>
+          <span class="field-sub">예: 문 앞에 남겨주세요</span>
           <textarea
             id="b-memo"
             v-model="form.memo"
@@ -1563,7 +1561,7 @@ const resetForNewOrder = () => {
 
 .selected-details-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -1589,7 +1587,7 @@ const resetForNewOrder = () => {
   font-size: 0.94rem;
   font-weight: 800;
   color: #2b1f1d;
-  margin: 0 0 2px;
+  margin: 0;
 }
 
 .details-notice-sub {
@@ -2115,42 +2113,120 @@ const resetForNewOrder = () => {
 
 @media (max-width: 640px) {
   .order-page {
-    padding: 12px 10px 16px;
+    padding: 10px 8px 16px;
     min-height: auto;
   }
   .order-form-card {
     gap: 12px;
   }
   .order-success-card {
-    padding: 20px 16px;
-    gap: 14px;
-    border-radius: 18px;
+    padding: 16px 12px;
+    gap: 12px;
+    border-radius: 16px;
   }
   .form-hero {
-    padding: 18px 14px;
-    border-radius: 16px;
+    padding: 16px 12px;
+    border-radius: 14px;
   }
   .form-main-title {
-    font-size: 1.4rem;
+    font-size: 1.35rem;
   }
   .form-guide-text {
-    font-size: 0.84rem;
+    font-size: 0.82rem;
   }
   .form-section-card {
-    padding: 18px 14px;
-    border-radius: 16px;
+    padding: 14px 10px;
+    border-radius: 14px;
   }
   .form-products-grid {
     grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
+    gap: 7px;
   }
   .form-product-item {
-    padding: 8px;
+    padding: 7px 6px;
     gap: 6px;
     border-radius: 12px;
   }
   .form-prod-name {
-    font-size: 0.78rem;
+    font-size: 0.76rem;
+  }
+  .opt-count-tag {
+    font-size: 0.62rem;
+    padding: 1px 4px;
+  }
+  .custom-checkbox {
+    width: 17px;
+    height: 17px;
+    min-width: 17px;
+  }
+  .check-icon {
+    font-size: 12px;
+  }
+  .prod-options-checklist-wrap {
+    padding: 6px 6px;
+    border-radius: 10px;
+    margin-top: 2px;
+  }
+  .options-checklist-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .options-title-badge {
+    font-size: 0.68rem;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .options-selected-sum {
+    font-size: 0.66rem;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .options-list-grid {
+    gap: 4px;
+  }
+  .option-row-item {
+    padding: 5px 6px;
+    border-radius: 8px;
+  }
+  .option-row-main {
+    gap: 5px;
+  }
+  .option-check-box {
+    width: 15px;
+    height: 15px;
+    min-width: 15px;
+    border-radius: 4px;
+  }
+  .opt-check-icon {
+    font-size: 11px;
+  }
+  .option-row-name {
+    font-size: 0.72rem;
+    letter-spacing: -0.3px;
+    line-height: 1.25;
+  }
+  .option-row-qty-bar {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+  .option-qty-label {
+    font-size: 0.66rem;
+  }
+  .option-row-qty {
+    gap: 2px;
+    padding: 1px 2px;
+  }
+  .btn-opt-ctrl {
+    width: 20px;
+    height: 20px;
+    font-size: 0.82rem;
+  }
+  .opt-qty-num {
+    font-size: 0.76rem;
+    min-width: 14px;
   }
   .prod-details-card {
     padding: 6px 8px;

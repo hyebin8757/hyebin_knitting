@@ -1,5 +1,5 @@
 -- ==============================================================================
--- 🧶 앉은누이 뜨개옷장 (혜빈이와 먼작콩 공방)
+-- 🧶 먼작콩 뜨개상점 (치이카와 앉은누이 전용 뜨개옷 공방)
 -- Supabase Production Database Schema & Initial Seed Data
 -- 프로젝트: hyebin8757의 프로젝트 (taxlvyiijpanfzwrmuih)
 -- ==============================================================================
@@ -304,3 +304,52 @@ INSERT INTO public.knitting_site_notices (
     '입금 확인 후 약 2~3 영업일 소요(주문량 많을 시 시간소요 개별안내)',
     '롯데택배 / 우체국 / CU 편의점택배'
 ) ON CONFLICT (id) DO NOTHING;
+
+-- ==============================================================================
+-- 📊 8. 공방 가계부 (수익 및 지출 관리) 테이블 (knitting_ledger_entries)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.knitting_ledger_entries (
+    id VARCHAR(100) PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    date VARCHAR(20) NOT NULL, -- '2026-10-04'
+    type VARCHAR(20) NOT NULL, -- 'expense' (지출), 'income' (수입)
+    category VARCHAR(50) NOT NULL, -- 재료비, 포장비, 기타지출, 판매수입 등
+    title VARCHAR(200) NOT NULL, -- '로미오실 10볼', '다이소 택배봉투'
+    merchant VARCHAR(100), -- '쎄비', '쿠팡', '다이소'
+    amount INT NOT NULL DEFAULT 0,
+    memo TEXT,
+    order_id VARCHAR(100),
+    products JSONB DEFAULT '[]'::jsonb,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- RLS 활성화 및 전체 접근 정책 부여
+ALTER TABLE public.knitting_ledger_entries ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    DROP POLICY IF EXISTS "Public full access knitting_ledger_entries" ON public.knitting_ledger_entries;
+    CREATE POLICY "Public full access knitting_ledger_entries" ON public.knitting_ledger_entries FOR ALL TO public USING (true) WITH CHECK (true);
+END $$;
+
+-- 실시간 Realtime 변경 감지 등록
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.knitting_ledger_entries;
+EXCEPTION
+    WHEN OTHERS THEN NULL;
+END $$;
+
+-- 가계부 초기 시드 데이터 (손글씨 장부 기반)
+INSERT INTO public.knitting_ledger_entries (id, date, type, category, title, merchant, amount, memo, products) VALUES
+    ('leg-exp-1004-1', '2026-10-04', 'expense', '재료비', '로미오실 10볼', '쎄비', 36000, '로미오실 10볼 구매', '[]'::jsonb),
+    ('leg-exp-1006-1', '2026-10-06', 'expense', '재료비', '해피코튼 6볼', '쿠팡', 18000, '해피코튼 6볼 구매', '[]'::jsonb),
+    ('leg-exp-1006-2', '2026-10-06', 'expense', '재료비', '로미오실 1볼', '쿠팡', 3840, '로미오실 1볼 추가 구매', '[]'::jsonb),
+    ('leg-exp-1006-3', '2026-10-06', 'expense', '포장비', '다이소 택배봉투', '다이소', 2000, '택배 발송용 봉투', '[]'::jsonb),
+    ('leg-exp-1006-4', '2026-10-06', 'expense', '포장비', '포장봉투', '다이소', 2000, '인형옷 개별 포장 봉투', '[]'::jsonb),
+    ('leg-exp-1006-5', '2026-10-06', 'expense', '포장비', '데코용 스티커', '다이소', 2000, '포장 마감 데코 스티커', '[]'::jsonb),
+    ('leg-inc-1013-1', '2026-10-13', 'income', '판매수입', '사과 / 복숭아', '온라인/인스타', 20000, '(-1,800)', '[{"name":"사과","quantity":1},{"name":"복숭아","quantity":1}]'::jsonb),
+    ('leg-inc-1113-1', '2026-11-13', 'income', '판매수입', '사과 / 복숭아', '온라인/인스타', 18000, '(-1,800)', '[{"name":"사과","quantity":1},{"name":"복숭아","quantity":1}]'::jsonb),
+    ('leg-inc-1117-1', '2026-11-17', 'income', '판매수입', '복숭아', '온라인/인스타', 12000, '', '[{"name":"복숭아","quantity":1}]'::jsonb),
+    ('leg-inc-1117-2', '2026-11-17', 'income', '판매수입', '복숭아 / 딸기 / 레몬', '온라인/인스타', 28500, '', '[{"name":"복숭아","quantity":1},{"name":"딸기","quantity":1},{"name":"레몬","quantity":1}]'::jsonb)
+ON CONFLICT (id) DO NOTHING;

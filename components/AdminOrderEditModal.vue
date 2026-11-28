@@ -35,14 +35,79 @@ const form = ref({
   items: [] as OrderItemEntry[],
 });
 
-// 추가할 상품 선택
+// 추가할 상품 및 소 옵션 선택 상태
 const selectedAddProductId = ref("");
+const selectedAddOption = ref("");
+
+// 선택된 추가 상품의 소 옵션(종류) 목록
+const selectedProductOptions = computed(() => {
+  if (!selectedAddProductId.value) return [];
+  const prod = store.products.find((p) => p.id === selectedAddProductId.value);
+  return prod && Array.isArray(prod.options) ? prod.options : [];
+});
+
+// 추가할 상품 선택 변경 시 소 옵션 기본값 자동 세팅
+const handleProductSelectChange = () => {
+  if (selectedProductOptions.value.length > 0) {
+    selectedAddOption.value = selectedProductOptions.value[0];
+  } else {
+    selectedAddOption.value = "";
+  }
+};
+
+// 특정 아이템의 상품 기본명 가져오기
+const getItemBaseName = (item: OrderItemEntry) => {
+  let prod = store.products.find((p) => p.id === item.productId);
+  if (!prod) {
+    const cleanName = item.productName.replace(/\s*\(.*?\)\s*$/, "").trim();
+    prod = store.products.find((p) => p.name === cleanName);
+  }
+  return prod ? prod.name : item.productName.replace(/\s*\(.*?\)\s*$/, "").trim();
+};
+
+// 특정 아이템의 선택 가능한 소 옵션(종류) 목록
+const getItemOptions = (item: OrderItemEntry) => {
+  let prod = store.products.find((p) => p.id === item.productId);
+  if (!prod) {
+    const cleanName = item.productName.replace(/\s*\(.*?\)\s*$/, "").trim();
+    prod = store.products.find((p) => p.name === cleanName);
+  }
+  const opts = prod && Array.isArray(prod.options) ? [...prod.options] : [];
+  // 기존 주문에 기록된 커스텀 옵션이 있다면 목록에 포함
+  if (item.selectedOption && !opts.includes(item.selectedOption)) {
+    opts.unshift(item.selectedOption);
+  }
+  return opts;
+};
+
+// 기존 아이템의 소 옵션 변경 시 상품명 동기화
+const handleItemOptionChange = (item: OrderItemEntry) => {
+  const baseName = getItemBaseName(item);
+  if (item.selectedOption) {
+    item.productName = `${baseName} (${item.selectedOption})`;
+  } else {
+    item.productName = baseName;
+  }
+};
 
 // order prop이 변경될 때 폼 초기화
 watch(
   () => props.order,
   (newOrder) => {
     if (newOrder) {
+      // items 복사 및 selectedOption 보정
+      const copiedItems: OrderItemEntry[] = (newOrder.items || []).map((it) => {
+        let opt = it.selectedOption || "";
+        if (!opt && it.productName && it.productName.includes("(") && it.productName.includes(")")) {
+          const match = it.productName.match(/\((.*?)\)/);
+          if (match) opt = match[1].trim();
+        }
+        return {
+          ...it,
+          selectedOption: opt || undefined,
+        };
+      });
+
       form.value = {
         buyerName: newOrder.buyerName || "",
         instagramId: newOrder.instagramId || "",
@@ -57,7 +122,7 @@ watch(
         memo: newOrder.memo || "",
         adminNotes: newOrder.adminNotes || "",
         customImage: newOrder.customImage || "",
-        items: newOrder.items ? JSON.parse(JSON.stringify(newOrder.items)) : [],
+        items: copiedItems,
       };
     }
   },
@@ -101,26 +166,36 @@ const removeItem = (index: number) => {
   form.value.items.splice(index, 1);
 };
 
-// 새 상품 추가
+// 새 상품 추가 (소 옵션 반영)
 const addItemToOrder = () => {
   if (!selectedAddProductId.value) return;
   const prod = store.products.find((p) => p.id === selectedAddProductId.value);
   if (!prod) return;
 
-  const existing = form.value.items.find((i) => i.productId === prod.id);
+  const opt = selectedAddOption.value ? selectedAddOption.value.trim() : "";
+  const finalProductName = opt ? `${prod.name} (${opt})` : prod.name;
+
+  // 동일한 상품 ID이면서 소 옵션까지 일치하는 항목이 이미 있으면 수량만 +1
+  const existing = form.value.items.find(
+    (i) => i.productId === prod.id && (i.selectedOption || "") === opt
+  );
+
   if (existing) {
     existing.quantity += 1;
   } else {
     form.value.items.push({
       productId: prod.id,
-      productName: prod.name,
+      productName: finalProductName,
+      selectedOption: opt || undefined,
       price: prod.price,
       quantity: 1,
       image: prod.image,
     });
   }
+
   selectedAddProductId.value = "";
-  store.showToast(`'${prod.name}' 상품이 추가되었습니다.`);
+  selectedAddOption.value = "";
+  store.showToast(`'${finalProductName}' 상품이 추가되었습니다.`);
 };
 
 // 모바일/PC 사진 파일 업로드 (Base64 변환)
@@ -406,7 +481,7 @@ const handleSave = () => {
 
             <!-- 현재 주문 상품 목록 (모바일에서도 상품명/단가 깨짐 없는 카드형 레이아웃) -->
             <div class="edit-items-list">
-              <div v-for="(item, idx) in form.items" :key="item.productId" class="edit-item-card">
+              <div v-for="(item, idx) in form.items" :key="'item-' + idx" class="edit-item-card">
                 <!-- 1행: 썸네일, 상품명, 삭제 버튼 -->
                 <div class="item-card-top">
                   <img :src="item.image" :alt="item.productName" class="edit-item-img" />
@@ -422,6 +497,24 @@ const handleSave = () => {
                   >
                     ✕
                   </button>
+                </div>
+
+                <!-- 1.5행: 소 옵션(종류) 변경 드롭다운 (해당 상품에 옵션이 있을 때 노출) -->
+                <div v-if="getItemOptions(item).length > 0" class="item-card-option-row">
+                  <label class="item-opt-label">
+                    <i class="material-icons">category</i>
+                    <span>소 옵션:</span>
+                  </label>
+                  <select
+                    v-model="item.selectedOption"
+                    class="form-select item-opt-select"
+                    @change="handleItemOptionChange(item)"
+                  >
+                    <option v-for="opt in getItemOptions(item)" :key="opt" :value="opt">
+                      {{ opt }}
+                    </option>
+                    <option value="">(옵션 없음 / 기본)</option>
+                  </select>
                 </div>
 
                 <!-- 2행: 수량 조절 버튼 & 소계 금액 -->
@@ -442,21 +535,46 @@ const handleSave = () => {
               </div>
             </div>
 
-            <!-- 상품 추가 콤보 -->
+            <!-- 상품 추가 콤보 (소 옵션 선택 연동) -->
             <div class="add-item-box">
-              <select v-model="selectedAddProductId" class="form-select add-product-select">
-                <option value="">➕ 추가할 공방 뜨개옷 선택...</option>
-                <option v-for="prod in store.products" :key="prod.id" :value="prod.id">
-                  {{ prod.name }} ({{ prod.price.toLocaleString() }}원)
-                </option>
-              </select>
+              <div class="add-item-selects">
+                <select
+                  v-model="selectedAddProductId"
+                  class="form-select add-product-select"
+                  @change="handleProductSelectChange"
+                >
+                  <option value="">➕ 추가할 공방 뜨개옷 선택...</option>
+                  <option v-for="prod in store.products" :key="prod.id" :value="prod.id">
+                    {{ prod.name }} ({{ prod.price.toLocaleString() }}원)
+                  </option>
+                </select>
+
+                <!-- 세부 소 옵션 선택 (해당 상품에 옵션이 있을 때 노출) -->
+                <div v-if="selectedProductOptions.length > 0" class="add-option-row">
+                  <span class="add-option-badge">
+                    <i class="material-icons">style</i>
+                    <span>소 옵션:</span>
+                  </span>
+                  <select
+                    v-model="selectedAddOption"
+                    class="form-select add-option-select"
+                  >
+                    <option v-for="opt in selectedProductOptions" :key="opt" :value="opt">
+                      {{ opt }}
+                    </option>
+                    <option value="">(옵션 없음 / 기본)</option>
+                  </select>
+                </div>
+              </div>
+
               <button
                 type="button"
                 class="btn-add-item"
                 :disabled="!selectedAddProductId"
                 @click="addItemToOrder"
               >
-                상품 추가
+                <i class="material-icons">add_shopping_cart</i>
+                <span>상품 추가</span>
               </button>
             </div>
 
@@ -967,6 +1085,41 @@ const handleSave = () => {
   color: #ffffff;
 }
 
+.item-card-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff8f5;
+  border: 1px dashed #ffd6de;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.item-opt-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #ff4d6d;
+  white-space: nowrap;
+}
+
+.item-opt-select {
+  flex: 1;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #3b2826;
+  border: 1px solid #ffccd5;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #ffffff;
+  outline: none;
+  cursor: pointer;
+  height: 30px;
+}
+
+.item-opt-select:focus {
+  border-color: #ff4d6d;
+}
+
 .item-card-bottom {
   display: flex;
   align-items: center;
@@ -1034,10 +1187,52 @@ const handleSave = () => {
 .add-item-box {
   display: flex;
   gap: 8px;
+  background: #fdfaf6;
+  border: 1.5px dashed #ebdcd0;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.add-item-selects {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .add-product-select {
+  width: 100%;
+}
+
+.add-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff5f7;
+  border: 1px solid #ffd6de;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.add-option-badge {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #ff4d6d;
+  white-space: nowrap;
+}
+
+.add-option-select {
   flex: 1;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #2b1f1d;
+  border: 1px solid #ffccd5;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #ffffff;
+  outline: none;
+  height: 32px;
 }
 
 .btn-add-item {
@@ -1050,6 +1245,15 @@ const handleSave = () => {
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.btn-add-item:hover:not(:disabled) {
+  background: #2b1f1d;
 }
 
 .btn-add-item:disabled {

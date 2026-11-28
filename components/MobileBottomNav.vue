@@ -9,11 +9,12 @@ const store = useKnittingStore();
 const isCurrent = (path: string) => route.path === path;
 const isAdminPage = computed(() => route.path === "/admin");
 const isLoginPage = computed(() => route.path === "/admin/login");
+const isLedgerPage = computed(() => route.path.startsWith("/admin/ledger"));
 </script>
 
 <template>
-  <!-- 관리자 로그인 페이지에서는 하단 탭바 숨김 -->
-  <nav v-if="!isLoginPage" class="mobile-bottom-nav" :class="{ 'admin-dock': isAdminPage }">
+  <!-- 관리자 로그인 및 가계부 상세 페이지에서는 전용 작업 화면 확보를 위해 하단 탭바 숨김 -->
+  <nav v-if="!isLoginPage && !isLedgerPage" class="mobile-bottom-nav" :class="{ 'admin-dock': isAdminPage }">
     <!-- ==============================================
          1. 관리자 전용 하단 탭 바 (/admin) - 5등분 완벽 대칭
          ============================================== -->

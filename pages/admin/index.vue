@@ -333,6 +333,170 @@ const filteredOrders = computed(() => {
   });
 });
 
+// 🧶 제작 중인 주문 및 상품별 수량 집계
+const isMakingSummaryExpanded = ref(true);
+
+watch(orderStatusFilter, (newVal) => {
+  if (newVal === "making") {
+    isMakingSummaryExpanded.value = true;
+  }
+});
+
+const makingOrders = computed(() => {
+  return store.orders.filter((order) => order.status === "making");
+});
+
+const parseProductAndOption = (item: { productName: string; selectedOption?: string; productId?: string }) => {
+  let baseName = item.productName || "";
+  let optionName = item.selectedOption || "";
+
+  if (!optionName && baseName.includes("(") && baseName.endsWith(")")) {
+    const match = baseName.match(/^(.*?)\s*\((.*?)\)$/);
+    if (match) {
+      baseName = match[1].trim();
+      optionName = match[2].trim();
+    }
+  } else if (optionName && baseName.includes(`(${optionName})`)) {
+    baseName = baseName.replace(`(${optionName})`, "").trim();
+  }
+
+  const matchedProd = store.products.find((p) => p.id === item.productId || p.name === baseName);
+  if (matchedProd) {
+    baseName = matchedProd.name;
+  }
+
+  const fullName = optionName ? `${baseName} (${optionName})` : baseName;
+  return { baseName, optionName, fullName, matchedProd };
+};
+
+const makingProductsSummary = computed(() => {
+  const groups: Record<
+    string,
+    {
+      baseName: string;
+      image: string;
+      totalQuantity: number;
+      variants: Record<
+        string,
+        {
+          fullName: string;
+          optionName: string;
+          quantity: number;
+          orders: { orderId: string; buyerName: string; quantity: number }[];
+        }
+      >;
+    }
+  > = {};
+
+  let grandTotalQuantity = 0;
+
+  for (const order of makingOrders.value) {
+    if (!order.items || !Array.isArray(order.items)) continue;
+    for (const item of order.items) {
+      const qty = Number(item.quantity) || 1;
+      grandTotalQuantity += qty;
+
+      const { baseName, optionName, fullName, matchedProd } = parseProductAndOption(item);
+      const img = item.image || matchedProd?.image || (matchedProd?.images && matchedProd.images[0]) || "";
+
+      if (!groups[baseName]) {
+        groups[baseName] = {
+          baseName,
+          image: img,
+          totalQuantity: 0,
+          variants: {},
+        };
+      }
+
+      groups[baseName].totalQuantity += qty;
+      if (!groups[baseName].image && img) {
+        groups[baseName].image = img;
+      }
+
+      const varKey = optionName || "__default__";
+      if (!groups[baseName].variants[varKey]) {
+        groups[baseName].variants[varKey] = {
+          fullName,
+          optionName,
+          quantity: 0,
+          orders: [],
+        };
+      }
+
+      groups[baseName].variants[varKey].quantity += qty;
+      groups[baseName].variants[varKey].orders.push({
+        orderId: order.id,
+        buyerName: order.buyerName,
+        quantity: qty,
+      });
+    }
+  }
+
+  const groupList = Object.values(groups)
+    .map((g) => ({
+      ...g,
+      variantsList: Object.values(g.variants).sort((a, b) => b.quantity - a.quantity),
+    }))
+    .sort((a, b) => b.totalQuantity - a.totalQuantity);
+
+  return {
+    totalQuantity: grandTotalQuantity,
+    orderCount: makingOrders.value.length,
+    groups: groupList,
+  };
+});
+
+const getUniqueOrders = (variantsList: any[]) => {
+  const map: Record<string, { orderId: string; buyerName: string; quantity: number }> = {};
+  for (const v of variantsList) {
+    for (const ord of v.orders) {
+      if (!map[ord.orderId]) {
+        map[ord.orderId] = { orderId: ord.orderId, buyerName: ord.buyerName, quantity: 0 };
+      }
+      map[ord.orderId].quantity += ord.quantity;
+    }
+  }
+  return Object.values(map);
+};
+
+const copyMakingList = () => {
+  if (makingProductsSummary.value.totalQuantity === 0) {
+    store.showToast("제작 중인 상품이 없습니다.", "info");
+    return;
+  }
+  let text = `🧶 [먼작콩 뜨개공방 - 제작 대기 현황]\n총 ${makingProductsSummary.value.totalQuantity}개 (주문 ${makingProductsSummary.value.orderCount}건)\n\n`;
+  for (const group of makingProductsSummary.value.groups) {
+    text += `📦 ${group.baseName} (총 ${group.totalQuantity}개)\n`;
+    for (const v of group.variantsList) {
+      if (v.optionName) {
+        text += `  └ ${v.optionName}: ${v.quantity}개\n`;
+      } else {
+        text += `  └ 기본: ${v.quantity}개\n`;
+      }
+    }
+  }
+  if (typeof navigator !== "undefined" && navigator.clipboard) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        store.showToast("📋 제작할 상품 목록이 클립보드에 복사되었습니다!", "success");
+      })
+      .catch(() => {
+        store.showToast("복사에 실패했습니다.", "error");
+      });
+  }
+};
+
+const jumpToOrder = (orderId: string) => {
+  orderSearchQuery.value = orderId;
+  if (typeof document !== "undefined") {
+    const el = document.getElementById(`order-card-${orderId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+};
+
 // 환불 필터링
 const filteredRefunds = computed(() => {
   return store.refunds.filter((ref) => {
@@ -480,8 +644,16 @@ const loginWithKakaoSdk = () => {
       },
       fail: function (err: any) {
         let errorMsg = err?.error_description || JSON.stringify(err);
-        if (errorMsg.includes("client_id") || errorMsg.includes("KOE001") || errorMsg.includes("KOE101")) {
-          errorMsg = "입력하신 카카오 JavaScript 키가 올바르지 않거나 도메인이 등록되지 않았습니다.\n\n카카오 개발자센터(developers.kakao.com)에서 아래 2가지를 확인해주세요:\n1. [내 애플리케이션] ➔ [앱 키]의 'JavaScript 키'가 맞는지 확인\n2. [플랫폼] ➔ [Web]에 사이트 주소('https://hyebinknitting.netlify.app')가 등록되어 있는지 확인";
+        const currentOrigin = typeof window !== "undefined" ? window.location.origin : "https://meonjakong.netlify.app";
+        if (
+          errorMsg.includes("client_id") ||
+          errorMsg.includes("KOE001") ||
+          errorMsg.includes("KOE101") ||
+          errorMsg.includes("KOE006") ||
+          errorMsg.includes("Javascript env validation failed") ||
+          errorMsg.includes("misconfigured")
+        ) {
+          errorMsg = `카카오 개발자센터에 현재 사이트 주소가 등록되지 않았거나 키가 다릅니다.\n\n카카오 개발자센터(developers.kakao.com)에서 아래 3가지를 확인해주세요:\n\n1. [플랫폼] ➔ [Web] ➔ 사이트 도메인에 아래 주소 추가:\n   ${currentOrigin}\n   http://localhost:3000\n\n2. [카카오 로그인] 메뉴 ➔ 활성화 설정이 'ON'인지 확인\n\n3. [앱 키]에서 'REST API 키'가 아닌 'JavaScript 키(32자리)'를 복사했는지 확인`;
         }
         store.showAlert(errorMsg, {
           title: "카카오 로그인 오류",
@@ -625,6 +797,12 @@ const handleLogout = () => {
             <span class="btn-text">소리·진동 테스트</span>
           </button>
 
+          <!-- 공방 가계부 버튼 -->
+          <nuxt-link to="/admin/ledger" class="btn-nav-ledger" title="수입, 지출 및 순수익 관리 가계부로 이동">
+            <i class="material-icons">account_balance_wallet</i>
+            <span class="btn-text">공방 가계부</span>
+          </nuxt-link>
+
           <!-- 상점 이동 버튼 -->
           <nuxt-link to="/" class="btn-nav-site" title="구매자 상점 페이지로 이동">
             <i class="material-icons">storefront</i>
@@ -761,6 +939,17 @@ const handleLogout = () => {
           <i class="material-icons">tune</i>
           <span>알림 & 상점 설정</span>
         </button>
+
+        <!-- 📊 신규: 공방 가계부 바로가기 탭 -->
+        <nuxt-link
+          to="/admin/ledger"
+          class="tab-btn tab-btn-ledger"
+          title="공방 가계부 및 순수익 관리 페이지로 이동"
+        >
+          <i class="material-icons">account_balance_wallet</i>
+          <span>공방 가계부</span>
+          <span class="tab-badge bg-green">NEW</span>
+        </nuxt-link>
       </div>
 
       <!-- 탭 1: 구매 (주문) 관리 -->
@@ -831,6 +1020,89 @@ const handleLogout = () => {
           </div>
         </div>
 
+        <!-- 🧶 제작 중 뜨개옷 상품별 수량 집계 위젯 -->
+        <div v-if="store.makingCount > 0" class="making-summary-section">
+          <div class="making-summary-header" @click="isMakingSummaryExpanded = !isMakingSummaryExpanded">
+            <div class="making-header-left">
+              <span class="making-summary-icon">🧶</span>
+              <div class="making-title-wrap">
+                <span class="making-summary-title">제작 중 뜨개옷 수량 집계</span>
+                <span class="making-summary-badge font-mono">총 {{ makingProductsSummary.totalQuantity }}개 ({{ store.makingCount }}건)</span>
+              </div>
+            </div>
+            <div class="making-header-actions" @click.stop>
+              <button
+                type="button"
+                class="btn-copy-making-list"
+                @click="copyMakingList"
+                title="제작 목록 텍스트 복사"
+              >
+                <i class="material-icons">content_copy</i>
+                <span>목록 복사</span>
+              </button>
+              <button
+                type="button"
+                class="btn-toggle-making"
+                @click="isMakingSummaryExpanded = !isMakingSummaryExpanded"
+                :title="isMakingSummaryExpanded ? '접기' : '펼치기'"
+              >
+                <i class="material-icons">{{ isMakingSummaryExpanded ? 'keyboard_arrow_up' : 'keyboard_arrow_down' }}</i>
+              </button>
+            </div>
+          </div>
+
+          <!-- 펼쳐진 상세 내용 -->
+          <div v-if="isMakingSummaryExpanded" class="making-summary-content">
+            <div v-if="makingProductsSummary.groups.length === 0" class="making-empty-notice">
+              제작할 상품 정보가 없습니다.
+            </div>
+            <div v-else class="making-cards-grid">
+              <div
+                v-for="group in makingProductsSummary.groups"
+                :key="group.baseName"
+                class="making-prod-card"
+              >
+                <div class="making-card-top">
+                  <img v-if="group.image" :src="group.image" :alt="group.baseName" class="making-prod-thumb" />
+                  <div v-else class="making-prod-thumb-placeholder">🧶</div>
+                  <div class="making-prod-info">
+                    <span class="making-prod-name">{{ group.baseName }}</span>
+                    <span class="making-prod-total-badge font-mono">총 <strong>{{ group.totalQuantity }}</strong>개</span>
+                  </div>
+                </div>
+
+                <!-- 세부 옵션별 수량 리스트 -->
+                <div class="making-variants-list">
+                  <div
+                    v-for="v in group.variantsList"
+                    :key="v.fullName"
+                    class="making-variant-row"
+                  >
+                    <span class="variant-name">
+                      <span class="variant-bullet">•</span>
+                      {{ v.optionName || '기본 옵션' }}
+                    </span>
+                    <span class="variant-qty font-mono"><strong>{{ v.quantity }}</strong>개</span>
+                  </div>
+                </div>
+
+                <!-- 포함된 주문 건 태그 -->
+                <div class="making-orders-tags">
+                  <span
+                    v-for="(ord, idx) in getUniqueOrders(group.variantsList)"
+                    :key="idx"
+                    class="making-order-tag font-mono"
+                    @click="jumpToOrder(ord.orderId)"
+                    :title="`${ord.buyerName} 고객님 주문으로 이동`"
+                  >
+                    #{{ ord.orderId.replace('ORD-', '') }} ({{ ord.buyerName }} {{ ord.quantity }}개)
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 주문 목록 -->
         <div v-if="filteredOrders.length === 0" class="empty-list-box">
           <span class="empty-icon">📦</span>
@@ -838,7 +1110,7 @@ const handleLogout = () => {
         </div>
 
         <div v-else class="orders-list">
-          <div v-for="order in filteredOrders" :key="order.id" class="admin-order-card">
+          <div v-for="order in filteredOrders" :key="order.id" :id="`order-card-${order.id}`" class="admin-order-card">
             <!-- 상단 바 -->
             <div class="order-top">
               <div class="order-id-group">
@@ -1675,10 +1947,10 @@ const handleLogout = () => {
               <div class="kakao-guide-box">
                 <span class="guide-badge-kakao">💡 1분 초간단 카카오톡 알림 설정 가이드 (100% 무료):</span>
                 <ol class="kakao-steps">
-                  <li><b>developers.kakao.com</b>(카카오 개발자센터)에 카카오 계정으로 무료 로그인합니다.</li>
-                  <li>상단 <b>[내 애플리케이션]</b> → <b>[애플리케이션 추가하기]</b> (앱 이름: 뜨개옷장).</li>
+                  <li><b>developers.kakao.com</b>(카카오 개발자센터)에 로그인합니다.</li>
+                  <li>상단 <b>[내 애플리케이션]</b> → 앱 선택 → <b>[플랫폼]</b> → <b>[Web]</b>에 현재 사이트 주소(<b>https://meonjakong.netlify.app</b>)를 등록합니다.</li>
                   <li>좌측 메뉴 <b>[카카오 로그인]</b> 활성화 → <b>[동의항목]</b>에서 <b>'카카오톡 메시지 전송(talk_message)'</b>을 '이용 중 동의'로 설정합니다.</li>
-                  <li>상단 메뉴 <b>[도구] → [REST API 테스트]</b>에서 '토큰 발급' 후 토큰을 위 입력창에 붙여넣거나, '카카오 로그인으로 1초 연동'을 누르면 즉시 연동 완료!</li>
+                  <li>위의 <b>'카카오 로그인으로 1초 연동'</b> 버튼을 누르면 새 토큰이 자동 갱신됩니다! (또는 상단 [도구] → [REST API 테스트]에서 토큰 발급 후 붙여넣기)</li>
                   <li>위 <b>'내 카톡으로 테스트 알림 보내기'</b>를 누르면 관리자 휴대폰 카톡으로 띵동! 테스트 메시지가 도착합니다.</li>
                 </ol>
               </div>
@@ -1958,6 +2230,35 @@ const handleLogout = () => {
   cursor: pointer;
 }
 
+.btn-nav-ledger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #f0fdf4;
+  border: 1.5px solid #bbf7d0;
+  color: #166534;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-decoration: none;
+  transition: all 0.2s;
+}
+
+.btn-nav-ledger:hover {
+  background: #dcfce7;
+  border-color: #86efac;
+}
+
+.tab-btn-ledger {
+  text-decoration: none;
+  color: #2b1f1d;
+}
+
+.tab-btn-ledger:hover {
+  color: #166534;
+}
+
 .btn-nav-site {
   display: flex;
   align-items: center;
@@ -2196,6 +2497,253 @@ const handleLogout = () => {
   font-size: 0.95rem;
   color: #8c7e7b;
   margin: 8px 0 0;
+}
+
+/* 🧶 제작 중 뜨개옷 수량 집계 위젯 */
+.making-summary-section {
+  background: #fff8f5;
+  border: 1.5px solid #ffd8cf;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(255, 117, 143, 0.08);
+  margin-bottom: 12px;
+  transition: all 0.2s ease;
+}
+
+.making-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #fff2ed 0%, #fff7f2 100%);
+  border-bottom: 1px solid #ffe3db;
+  cursor: pointer;
+  user-select: none;
+  gap: 10px;
+}
+
+.making-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.making-summary-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.making-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.making-summary-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #3b2826;
+  white-space: nowrap;
+}
+
+.making-summary-badge {
+  background: #ff4d6d;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+
+.making-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-copy-making-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ffffff;
+  border: 1px solid #fecdd3;
+  color: #e11d48;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-copy-making-list:hover {
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+
+.btn-copy-making-list .material-icons {
+  font-size: 14px;
+}
+
+.btn-toggle-making {
+  background: #ffffff;
+  border: 1px solid #ebdcd0;
+  color: #6b5c58;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.making-summary-content {
+  padding: 14px;
+}
+
+.making-empty-notice {
+  text-align: center;
+  font-size: 0.85rem;
+  color: #8c7875;
+  padding: 16px;
+}
+
+.making-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.making-prod-card {
+  background: #ffffff;
+  border: 1.5px solid #ebdcd0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02);
+}
+
+.making-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.making-prod-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid #ebdcd0;
+  background: #fdfaf6;
+  flex-shrink: 0;
+}
+
+.making-prod-thumb-placeholder {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #f7ede8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.making-prod-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.making-prod-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #2b1f1d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.making-prod-total-badge {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #ff4d6d;
+  background: #fff0f3;
+  padding: 2px 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.making-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #fdfaf7;
+  border: 1px solid #f0e6de;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.making-variant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.variant-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #4a3431;
+  font-weight: 600;
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.variant-bullet {
+  color: #ff758f;
+  font-weight: 900;
+}
+
+.variant-qty {
+  color: #d90429;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.making-orders-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.making-order-tag {
+  font-size: 0.72rem;
+  background: #f3eae5;
+  color: #5c4440;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.making-order-tag:hover {
+  background: #ffccd5;
+  color: #ff4d6d;
 }
 
 /* 주문 카드 */
@@ -4497,10 +5045,39 @@ input:checked + .slider:before {
     grid-template-columns: 1fr;
     gap: 8px;
   }
+  .making-summary-header {
+    padding: 10px 12px;
+  }
+  .making-summary-title {
+    font-size: 0.88rem;
+  }
+  .making-summary-badge {
+    font-size: 0.72rem;
+    padding: 2px 6px;
+  }
+  .making-cards-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .making-prod-card {
+    padding: 10px 12px;
+  }
 }
 
 /* 초소형 모바일 기기 (iPhone SE, 320px~360px) 세밀 조정 */
 @media (max-width: 360px) {
+  .making-title-wrap {
+    gap: 4px;
+  }
+  .making-summary-title {
+    font-size: 0.82rem;
+  }
+  .btn-copy-making-list span {
+    display: none;
+  }
+  .btn-copy-making-list {
+    padding: 5px 6px;
+  }
   .kakao-title {
     font-size: 0.88rem;
   }
