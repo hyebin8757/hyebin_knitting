@@ -33,6 +33,8 @@ const form = ref({
   details: "",
   options: [] as string[],
   isPopular: true,
+  noSoloPurchase: false,
+  minOrderQty: 0,
 });
 
 // ==========================================
@@ -92,6 +94,8 @@ watch(
         details: newVal.details || defaultProd?.details || "",
         options: defaultOpts,
         isPopular: newVal.isPopular ?? true,
+        noSoloPurchase: newVal.noSoloPurchase ?? false,
+        minOrderQty: Number(newVal.minOrderQty) || 0,
       };
     } else {
       // 신규 등록 모드
@@ -105,6 +109,8 @@ watch(
         details: "100% 핸드메이드 맞춤 뜨개옷으로 인형에 딱 맞게 제작됩니다.",
         options: ["치이카와 (기본)", "우사기 (귀뚫림)", "하치와레"],
         isPopular: true,
+        noSoloPurchase: false,
+        minOrderQty: 0,
       };
     }
     activePreviewIndex.value = 0;
@@ -264,6 +270,8 @@ const handleSave = async () => {
       details: form.value.details.trim(),
       options: form.value.options.map((o) => o.trim()).filter(Boolean),
       isPopular: form.value.isPopular,
+      noSoloPurchase: Boolean(form.value.noSoloPurchase),
+      minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
     });
     emit("saved", props.product.id);
   } else {
@@ -278,6 +286,8 @@ const handleSave = async () => {
       details: form.value.details.trim(),
       options: form.value.options.map((o) => o.trim()).filter(Boolean),
       isPopular: form.value.isPopular,
+      noSoloPurchase: Boolean(form.value.noSoloPurchase),
+      minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
     });
     emit("saved", created ? created.id : "");
   }
@@ -567,6 +577,43 @@ const handleSave = async () => {
                 >
                   + 종류 추가
                 </button>
+              </div>
+            </div>
+
+            <!-- 6. 🔒 단독 구매 제한 & 최소 주문 수량 조건 -->
+            <div class="form-group restriction-config-group">
+              <label class="input-label">🔒 구매 조건 설정 (선택)</label>
+              <div class="restriction-box">
+                <label class="toggle-label solo-check-label">
+                  <input v-model="form.noSoloPurchase" type="checkbox" class="toggle-checkbox" />
+                  <span class="toggle-text">단독 구매 불가 (다른 일반 상품과 함께 주문 시에만 구매 가능)</span>
+                </label>
+
+                <div class="min-qty-row">
+                  <span class="min-qty-lbl">최소 총 주문 수량 조건:</span>
+                  <div class="min-qty-input-wrap">
+                    <input
+                      v-model.number="form.minOrderQty"
+                      type="number"
+                      min="0"
+                      class="form-input min-qty-input font-mono"
+                    />
+                    <span class="min-qty-unit">개 이상 주문 시 구매 가능 (0 = 제한 없음)</span>
+                  </div>
+                </div>
+
+                <div class="quick-min-chips">
+                  <button
+                    v-for="q in [0, 2, 3, 5]"
+                    :key="q"
+                    type="button"
+                    class="q-min-chip"
+                    :class="{ active: (Number(form.minOrderQty) || 0) === q }"
+                    @click="form.minOrderQty = q"
+                  >
+                    {{ q === 0 ? '제한 없음' : `${q}개 이상` }}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1626,5 +1673,78 @@ const handleSave = async () => {
   .form-grid-2 {
     grid-template-columns: 1fr;
   }
+}
+
+/* 🔒 구매 조건 설정 박스 스타일 */
+.restriction-config-group {
+  margin-top: 4px;
+}
+
+.restriction-box {
+  background: #fff8f9;
+  border: 1.5px solid #ffd6de;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.solo-check-label {
+  cursor: pointer;
+}
+
+.min-qty-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.min-qty-lbl {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #4a3e3d;
+}
+
+.min-qty-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.min-qty-input {
+  width: 72px !important;
+  text-align: center;
+  font-weight: 800;
+  color: #ff4d6d;
+  padding: 6px 8px !important;
+}
+
+.min-qty-unit {
+  font-size: 0.78rem;
+  color: #7b6b67;
+}
+
+.quick-min-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.q-min-chip {
+  background: #ffffff;
+  border: 1px solid #e2d2c5;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #6d5e5b;
+  cursor: pointer;
+}
+
+.q-min-chip.active {
+  background: #ff4d6d;
+  border-color: #ff4d6d;
+  color: #ffffff;
 }
 </style>

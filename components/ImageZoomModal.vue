@@ -112,12 +112,13 @@ const onTouchEnd = () => {
 </script>
 
 <template>
-  <transition name="zoom-fade">
-    <div
-      v-if="isOpen"
-      class="zoom-lightbox-backdrop"
-      @click.self="close"
-    >
+  <Teleport to="body">
+    <transition name="zoom-fade">
+      <div
+        v-if="isOpen"
+        class="zoom-lightbox-backdrop"
+        @click.self="close"
+      >
       <!-- 상단 컨트롤 헤더 -->
       <div class="zoom-header" @click.stop>
         <div class="zoom-title-group">
@@ -195,7 +196,8 @@ const onTouchEnd = () => {
         </div>
       </div>
     </div>
-  </transition>
+    </transition>
+  </Teleport>
 </template>
 
 <style scoped>

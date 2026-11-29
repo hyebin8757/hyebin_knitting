@@ -217,6 +217,30 @@ const totalProductPrice = computed(() => {
   return selectedItemList.value.reduce((sum, item) => sum + item.subtotal, 0);
 });
 
+// 🔒 단독 구매 제한 & 최소 주문 수량 조건 실시간 검증
+const purchaseConditionViolations = computed(() => {
+  const violations: string[] = [];
+  if (selectedItemList.value.length === 0) return violations;
+
+  const totalQty = totalProductQuantity.value;
+  const hasNormalProduct = selectedItemList.value.some((i) => !i.product.noSoloPurchase);
+
+  const checkedIds = new Set<string>();
+  for (const item of selectedItemList.value) {
+    const p = item.product;
+    if (checkedIds.has(p.id)) continue;
+    checkedIds.add(p.id);
+
+    if (p.noSoloPurchase && !hasNormalProduct) {
+      violations.push(`'${p.name}' 상품은 단독 구매가 불가능한 상품입니다. 다른 일반 상품을 1개 이상 함께 담아주세요!`);
+    }
+    if (p.minOrderQty && p.minOrderQty > 0 && totalQty < p.minOrderQty) {
+      violations.push(`'${p.name}' 상품은 총 ${p.minOrderQty}개 이상 주문 시에만 구매 가능합니다. (현재 ${totalQty}개 / ${p.minOrderQty - totalQty}개 더 담아주세요)`);
+    }
+  }
+  return violations;
+});
+
 // ==============================================================================
 // 🎁 구매 수량 조건에 따른 사은품 선택 로직
 // ==============================================================================
@@ -357,6 +381,13 @@ const handleOpenConfirmModal = () => {
   }
   if (selectedItemList.value.length === 0) {
     store.showAlert("주문하실 뜨개옷을 1개 이상 선택해주세요!", { type: "warning", title: "상품 미선택" });
+    return;
+  }
+  if (purchaseConditionViolations.value.length > 0) {
+    store.showAlert(
+      purchaseConditionViolations.value.join("\n\n"),
+      { type: "warning", title: "구매 조건 미충족 안내" }
+    );
     return;
   }
   if (allowedGiftCount.value > 0 && totalSelectedGiftsCount.value < allowedGiftCount.value) {
@@ -709,6 +740,14 @@ const resetForNewOrder = () => {
                 </span>
               </div>
 
+              <!-- 🔒 구매 제한 조건 뱃지 (단독 구매 불가 / 최소 주문 수량) -->
+              <div v-if="product.noSoloPurchase || (product.minOrderQty && product.minOrderQty > 0)" class="prod-restriction-tags">
+                <span v-if="product.noSoloPurchase" class="r-tag-pill">🔒 단독 구매 불가</span>
+                <span v-if="product.minOrderQty && product.minOrderQty > 0" class="r-tag-pill">
+                  📦 총 {{ product.minOrderQty }}개 이상 구매 가능
+                </span>
+              </div>
+
               <!-- 상품 사진 스와이프 (최대 5장 지원 & 클릭 시 확대보기 모달) -->
               <div class="form-prod-img-box">
                 <ProductImageSwipe
@@ -833,22 +872,21 @@ const resetForNewOrder = () => {
         <!-- 🎁 사은품 증정 혜택 & 선택 섹션 -->
         <div v-if="activeGifts.length > 0 && sortedGiftRules.length > 0" class="form-section-card gift-selection-card" :class="{ 'is-unlocked': allowedGiftCount > 0 }">
           <div class="gift-section-head">
-            <div class="gift-title-wrap">
-              <span class="gift-emoji">🎁</span>
-              <div>
-                <label class="field-label" style="margin-bottom: 0;">구매 수량별 사은품 고르기</label>
-                <span class="field-sub" v-if="allowedGiftCount === 0">
-                  <template v-if="nextGiftRule">
-                    {{ nextGiftRule.minQty - totalProductQuantity }}개만 더 담으시면 사은품 {{ nextGiftRule.giftCount }}개를 고를 수 있어요!
-                  </template>
-                </span>
-                <span class="field-sub text-pink font-bold" v-else>
-                  {{ activeGiftRule?.minQty }}개 이상 구매 혜택! 사은품 {{ allowedGiftCount }}개를 선택해 주세요 ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }}개 선택됨)
-                </span>
+            <div class="gift-header-top">
+              <div class="gift-title-wrap">
+                <span class="gift-emoji">🎁</span>
+                <span class="gift-main-label">구매 수량별 사은품 고르기</span>
               </div>
+              <span v-if="allowedGiftCount > 0" class="gift-slots-badge font-mono" :class="{ complete: remainingGiftSlots === 0 }">
+                {{ remainingGiftSlots === 0 ? '✅ 선택 완료' : `${remainingGiftSlots}개 더 선택` }}
+              </span>
             </div>
-            <div class="gift-slots-badge font-mono" v-if="allowedGiftCount > 0" :class="{ complete: remainingGiftSlots === 0 }">
-              {{ remainingGiftSlots === 0 ? '✅ 선택 완료' : `${remainingGiftSlots}개 더 선택` }}
+
+            <div v-if="allowedGiftCount === 0 && nextGiftRule" class="gift-status-msg locked">
+              💡 <strong>{{ nextGiftRule.minQty - totalProductQuantity }}개</strong>만 더 담으시면 사은품 {{ nextGiftRule.giftCount }}개를 고를 수 있어요!
+            </div>
+            <div v-else-if="allowedGiftCount > 0" class="gift-status-msg unlocked">
+              🎉 <strong>{{ activeGiftRule?.minQty }}개 이상</strong> 혜택! 사은품 <strong>{{ allowedGiftCount }}개</strong>를 골라주세요 ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }})
             </div>
           </div>
 
@@ -1007,6 +1045,16 @@ const resetForNewOrder = () => {
           <div class="summary-line total-line">
             <span>최종 결제 금액</span>
             <span class="total-highlight font-mono">{{ finalTotal.toLocaleString() }}원</span>
+          </div>
+
+          <!-- 🔒 구매 조건 미충족 시 실시간 경고 안내 -->
+          <div v-if="purchaseConditionViolations.length > 0" class="condition-warning-banner">
+            <div class="cw-head">
+              <span>⚠️ 구매 조건이 충족되지 않았습니다</span>
+            </div>
+            <ul class="cw-list">
+              <li v-for="(msg, i) in purchaseConditionViolations" :key="i">{{ msg }}</li>
+            </ul>
           </div>
 
           <!-- 제출 버튼 -->
@@ -2831,41 +2879,72 @@ const resetForNewOrder = () => {
 
 .gift-section-head {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gift-header-top {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .gift-title-wrap {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  min-width: 0;
 }
 
 .gift-emoji {
-  font-size: 1.6rem;
+  font-size: 1.35rem;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
-.text-pink {
-  color: #ff4d6d !important;
+.gift-main-label {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #2b1f1d;
+  letter-spacing: -0.2px;
+}
+
+.gift-status-msg {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding: 7px 10px;
+  border-radius: 10px;
+  word-break: keep-all;
+}
+
+.gift-status-msg.locked {
+  background: #faf7f2;
+  color: #6d5e5b;
+  border: 1px solid #ebdcd0;
+}
+
+.gift-status-msg.unlocked {
+  background: #fff0f4;
+  color: #be123c;
+  border: 1px solid #ffd6de;
 }
 
 .gift-slots-badge {
-  background: #fff0f3;
-  color: #ff4d6d;
-  border: 1px solid #ffd6de;
-  padding: 5px 11px;
-  border-radius: 12px;
-  font-size: 0.78rem;
+  background: #ff4d6d;
+  color: #ffffff;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: 0.74rem;
   font-weight: 800;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .gift-slots-badge.complete {
-  background: #dcfce7;
-  color: #15803d;
-  border-color: #86efac;
+  background: #10b981;
+  color: #ffffff;
 }
 
 .gift-rules-bar {
@@ -2903,8 +2982,8 @@ const resetForNewOrder = () => {
 .gift-choice-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 10px;
   background: #ffffff;
   border: 1.5px solid #ebdcd0;
   border-radius: 14px;
@@ -2915,11 +2994,12 @@ const resetForNewOrder = () => {
 .gift-choice-item.selected {
   border-color: #ff4d6d;
   background: #fff7f9;
+  box-shadow: 0 2px 8px rgba(255, 77, 109, 0.1);
 }
 
 .gift-thumb-box {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 10px;
   background: #fff0f3;
   display: flex;
@@ -2936,31 +3016,35 @@ const resetForNewOrder = () => {
 }
 
 .gift-thumb-icon {
-  font-size: 1.4rem;
+  font-size: 1.35rem;
 }
 
 .gift-choice-info {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .gift-choice-name {
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 800;
   color: #2b1f1d;
 }
 
 .gift-choice-desc {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: #7b6b67;
+  line-height: 1.35;
+  word-break: keep-all;
 }
 
 .gift-qty-ctrl {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .btn-g-qty {
@@ -3036,5 +3120,46 @@ const resetForNewOrder = () => {
   font-weight: 800;
   padding: 4px 10px;
   border-radius: 10px;
+}
+
+.prod-restriction-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.r-tag-pill {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 8px;
+}
+
+.condition-warning-banner {
+  background: #fff1f2;
+  border: 1.5px solid #fda4af;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.cw-head {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #be123c;
+  margin-bottom: 4px;
+}
+
+.cw-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #9f1239;
+  line-height: 1.45;
 }
 </style>

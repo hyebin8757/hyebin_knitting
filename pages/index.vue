@@ -3,6 +3,7 @@ import { ref, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useKnittingStore } from "~/stores/useKnittingStore";
 import ImageZoomModal from "~/components/ImageZoomModal.vue";
+import FlyingCharacters from "~/components/FlyingCharacters.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -53,6 +54,9 @@ const handleQuickLookup = () => {
 
 <template>
   <div class="home-page">
+    <!-- 🧶 도트 3총사 (메인 홈 뷰포트 전체 비행 — 주문서 페이지에서는 미표시) -->
+    <FlyingCharacters />
+
     <!-- 메인 히어로 배너 -->
     <section class="hero-section">
       <div class="hero-inner">
@@ -148,6 +152,11 @@ const handleQuickLookup = () => {
               </div>
               <p class="product-desc">{{ product.description }}</p>
 
+              <div v-if="product.noSoloPurchase || (product.minOrderQty && product.minOrderQty > 0)" class="home-restriction-tags">
+                <span v-if="product.noSoloPurchase" class="home-r-pill">🔒 단독 구매 불가</span>
+                <span v-if="product.minOrderQty && product.minOrderQty > 0" class="home-r-pill">📦 {{ product.minOrderQty }}개 이상 주문 시</span>
+              </div>
+
               <button class="btn-add-order" @click="goToOrderWithProduct(product.id)">
                 <i class="material-icons">add_shopping_cart</i>
                 <span>주문서에 담기</span>
@@ -201,12 +210,16 @@ const handleQuickLookup = () => {
 
 /* 히어로 섹션 */
 .hero-section {
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(180deg, #fff2f4 0%, #faf7f2 100%);
   padding: 38px 16px 20px;
   text-align: center;
 }
 
 .hero-inner {
+  position: relative;
+  z-index: 2;
   max-width: 680px;
   margin: 0 auto;
   display: flex;
@@ -581,6 +594,23 @@ const handleQuickLookup = () => {
 .btn-add-order:hover {
   background: #ff758f;
   color: #ffffff;
+}
+
+.home-restriction-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.home-r-pill {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 8px;
 }
 
 /* 후기 미리보기 */

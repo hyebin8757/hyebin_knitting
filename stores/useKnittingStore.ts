@@ -80,6 +80,8 @@ export interface ProductItem {
   details?: string;
   options?: string[]; // 🏷️ 세부 종류 (체크박스 옵션 목록: 예: ['치이카와 (기본)', '우사기 (귀뚫림)'])
   isPopular?: boolean;
+  noSoloPurchase?: boolean; // 🔒 단독 구매 불가 여부 (다른 일반 상품과 함께 주문해야 함)
+  minOrderQty?: number;     // 🔒 최소 총 주문 수량 조건 (예: 3이면 전체 주문 수량 3개 이상일 때만 구매 가능)
 }
 
 export interface OrderItemEntry {
@@ -1037,6 +1039,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
               : (defaultProd?.options ? [...defaultProd.options] : []);
             const details = row.details || defaultProd?.details || "";
 
+            const existingLocal = products.value.find((lp) => lp.id === row.id);
             return {
               id: row.id,
               name: row.name,
@@ -1049,6 +1052,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
               details,
               options,
               isPopular: row.is_popular ?? false,
+              noSoloPurchase: row.no_solo_purchase ?? existingLocal?.noSoloPurchase ?? false,
+              minOrderQty: (row.min_order_qty !== undefined && row.min_order_qty !== null)
+                ? Number(row.min_order_qty)
+                : (existingLocal?.minOrderQty ?? 0),
             };
           });
           safeSetItem("knitting_products", products.value);
@@ -2517,7 +2524,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     try {
       const client = getSupabase();
       if (client) {
-        const { error } = await client.from("knitting_products").insert({
+        const payload: any = {
           id: newProduct.id,
           name: newProduct.name,
           price: newProduct.price,
@@ -2529,9 +2536,17 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           details: newProduct.details || "",
           options: newProduct.options || [],
           is_popular: Boolean(newProduct.isPopular),
+          no_solo_purchase: Boolean(newProduct.noSoloPurchase),
+          min_order_qty: Number(newProduct.minOrderQty) || 0,
           order_num: 0,
-        });
-        if (error) console.error("Supabase addProduct sync error:", error);
+        };
+        const { error } = await client.from("knitting_products").insert(payload);
+        if (error) {
+          delete payload.no_solo_purchase;
+          delete payload.min_order_qty;
+          const { error: retryErr } = await client.from("knitting_products").insert(payload);
+          if (retryErr) console.error("Supabase addProduct sync error:", retryErr);
+        }
       }
     } catch (e) {
       console.warn("Supabase addProduct background sync failed", e);
@@ -2573,7 +2588,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       const client = getSupabase();
       if (client) {
         const prod = products.value[index];
-        const { error } = await client.from("knitting_products").update({
+        const updatePayload: any = {
           name: prod.name,
           price: prod.price,
           image: prod.image,
@@ -2584,9 +2599,17 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           details: prod.details || "",
           options: prod.options || [],
           is_popular: Boolean(prod.isPopular),
+          no_solo_purchase: Boolean(prod.noSoloPurchase),
+          min_order_qty: Number(prod.minOrderQty) || 0,
           updated_at: new Date().toISOString(),
-        }).eq("id", id);
-        if (error) console.error("Supabase updateProduct sync error:", error);
+        };
+        const { error } = await client.from("knitting_products").update(updatePayload).eq("id", id);
+        if (error) {
+          delete updatePayload.no_solo_purchase;
+          delete updatePayload.min_order_qty;
+          const { error: retryErr } = await client.from("knitting_products").update(updatePayload).eq("id", id);
+          if (retryErr) console.error("Supabase updateProduct sync error:", retryErr);
+        }
       }
     } catch (e) {
       console.warn("Supabase updateProduct background sync failed", e);

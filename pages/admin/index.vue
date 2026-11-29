@@ -6655,4 +6655,204 @@ input:checked + .slider:before {
   font-weight: 700;
   color: #4a3e3d;
 }
+
+/* 📱 360px ~ 540px 모바일 사은품·구매자 통계 탭 정밀 반응형 최적화 */
+@media (max-width: 540px) {
+  .gift-config-master-grid {
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .gift-config-card,
+  .buyers-stats-header-card {
+    padding: 14px 12px;
+    border-radius: 16px;
+    min-width: 0;
+  }
+
+  .gc-head {
+    gap: 8px;
+  }
+
+  .gc-title {
+    font-size: 0.94rem;
+  }
+
+  .gc-sub {
+    font-size: 0.74rem;
+  }
+
+  .btn-gc-add {
+    padding: 6px 10px;
+    font-size: 0.76rem;
+  }
+
+  .gc-item-row {
+    flex-wrap: wrap;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .gc-desc {
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  .gc-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px dashed #e6d8cd;
+    gap: 6px;
+  }
+
+  .btn-gc-mini {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+  }
+
+  .gc-rule-row {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .rule-input-group {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .rule-num-input {
+    width: 42px;
+    padding: 4px 2px;
+    font-size: 0.82rem;
+  }
+
+  .rule-txt {
+    font-size: 0.76rem;
+  }
+
+  .gc-rules-footer {
+    width: 100%;
+  }
+
+  .btn-gc-save-rules {
+    width: 100%;
+    justify-content: center;
+    padding: 10px 14px;
+    font-size: 0.84rem;
+  }
+
+  .threshold-title-row {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .threshold-icon {
+    width: 38px;
+    height: 38px;
+    font-size: 1.35rem;
+    flex-shrink: 0;
+  }
+
+  .threshold-title {
+    font-size: 0.94rem;
+  }
+
+  .threshold-sub {
+    font-size: 0.74rem;
+    line-height: 1.35;
+  }
+
+  .threshold-controls {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .threshold-stepper-wrap {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .buyers-kpi-strip {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .b-kpi-item {
+    padding: 10px;
+  }
+
+  .b-kpi-val {
+    font-size: 1.05rem;
+  }
+
+  .buyers-filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .buyers-filter-bar .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .buyers-filter-bar .search-box {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .buyer-stat-card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  .buyer-info-col {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .buyer-actions-col {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .btn-gift-toggle {
+    grid-column: 1 / -1;
+    justify-content: center;
+    padding: 9px 10px;
+  }
+
+  .btn-gift-config,
+  .btn-expand-orders {
+    justify-content: center;
+    padding: 7px 8px;
+    font-size: 0.76rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .gift-config-card,
+  .buyers-stats-header-card {
+    padding: 12px 10px;
+  }
+
+  .rule-num-input {
+    width: 36px;
+    font-size: 0.78rem;
+  }
+
+  .rule-txt {
+    font-size: 0.72rem;
+  }
+
+  .q-chip {
+    padding: 5px 8px;
+    font-size: 0.74rem;
+  }
+}
 </style>
