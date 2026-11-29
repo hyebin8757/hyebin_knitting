@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue';
 import { useKnittingStore } from '~/stores/useKnittingStore';
+import LoadingBattleOverlay from '~/components/LoadingBattleOverlay.vue';
 
 const knittingStore = useKnittingStore();
 
@@ -61,9 +62,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <nuxt-layout>
-    <nuxt-page />
-  </nuxt-layout>
+  <div>
+    <LoadingBattleOverlay />
+    <nuxt-layout>
+      <nuxt-page />
+    </nuxt-layout>
+  </div>
 </template>
 
 <style>
