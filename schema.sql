@@ -383,3 +383,12 @@ BEGIN
 EXCEPTION
     WHEN OTHERS THEN NULL;
 END $$;
+
+-- ==============================================================================
+-- 🎁 10. 주문서 사은품 카탈로그/조건 및 주문 선택 사은품 컬럼 추가
+-- ==============================================================================
+ALTER TABLE public.knitting_site_notices
+ADD COLUMN IF NOT EXISTS gift_config JSONB DEFAULT '{"gifts":[],"rules":[]}'::jsonb;
+
+ALTER TABLE public.knitting_orders
+ADD COLUMN IF NOT EXISTS selected_gifts JSONB DEFAULT '[]'::jsonb;

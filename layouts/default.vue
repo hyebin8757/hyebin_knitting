@@ -7,7 +7,6 @@ import KnittingFooter from "~/components/KnittingFooter.vue";
 import MobileBottomNav from "~/components/MobileBottomNav.vue";
 import FeedbackModal from "~/components/FeedbackModal.vue";
 import OrderLookupModal from "~/components/OrderLookupModal.vue";
-import ReviewWriteModal from "~/components/ReviewWriteModal.vue";
 import NotificationModal from "~/components/NotificationModal.vue";
 import CustomAlertModal from "~/components/CustomAlertModal.vue";
 
@@ -34,10 +33,6 @@ const isGlobalModalOpen = computed(() => {
 });
 
 useBodyScrollLock(isGlobalModalOpen);
-
-onMounted(() => {
-  store.loadFromLocalStorage();
-});
 </script>
 
 <template>
@@ -58,7 +53,6 @@ onMounted(() => {
       <NotificationModal v-if="isAdminRoute" />
       <FeedbackModal />
       <OrderLookupModal />
-      <ReviewWriteModal />
       <CustomAlertModal />
     </div>
   </div>

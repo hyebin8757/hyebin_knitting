@@ -67,23 +67,7 @@ const isLedgerPage = computed(() => route.path.startsWith("/admin/ledger"));
         <span>고객문의</span>
       </button>
 
-      <!-- 4) 포토 후기 -->
-      <button
-        type="button"
-        class="nav-item btn-plain"
-        :class="{ active: store.adminActiveTab === 'reviews' }"
-        @click="store.switchAdminTab('reviews')"
-      >
-        <div class="icon-wrap">
-          <i class="material-icons">photo_camera</i>
-          <span v-if="store.reviews.length > 0" class="nav-unread-badge bg-badge-amber">
-            {{ store.reviews.length }}
-          </span>
-        </div>
-        <span>후기관리</span>
-      </button>
-
-      <!-- 5) 알림 & 상점 설정 -->
+      <!-- 4) 알림 & 상점 설정 -->
       <button
         type="button"
         class="nav-item btn-plain"
@@ -167,7 +151,7 @@ const isLedgerPage = computed(() => route.path.startsWith("/admin/ledger"));
 }
 
 .mobile-bottom-nav.admin-dock {
-  grid-template-columns: repeat(5, 1fr); /* 관리자는 5등분 균등 대칭 */
+  grid-template-columns: repeat(4, 1fr); /* 관리자는 4등분 균등 대칭 */
   background: rgba(255, 255, 255, 0.98);
   border-top: 2px solid #ff758f;
 }

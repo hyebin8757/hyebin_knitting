@@ -101,8 +101,9 @@ const submitRefund = (orderId: string) => {
 </script>
 
 <template>
-  <div v-if="store.isOrderLookupModalOpen" class="modal-backdrop" @click.self="closeModal">
-    <div class="modal-card">
+  <Teleport to="body">
+    <div v-if="store.isOrderLookupModalOpen" class="modal-backdrop" @click.self="closeModal">
+      <div class="modal-card">
       <div class="modal-header">
         <div class="title-wrap">
           <span class="icon-bubble">🔍</span>
@@ -242,6 +243,12 @@ const submitRefund = (orderId: string) => {
                   </div>
                 </div>
               </div>
+              <div class="summary-row" v-if="order.selectedGifts && order.selectedGifts.length > 0">
+                <span class="sum-label">선택 사은품</span>
+                <span class="sum-value" style="color: #e11d48; font-weight: 700;">
+                  🎁 {{ order.selectedGifts.map(g => `${g.giftName} x ${g.quantity}개`).join(', ') }}
+                </span>
+              </div>
               <div class="summary-row total-row">
                 <span class="sum-label">총 결제금액</span>
                 <span class="total-price">{{ order.totalAmount.toLocaleString() }}원</span>
@@ -312,20 +319,29 @@ const submitRefund = (orderId: string) => {
         </div>
       </div>
     </div>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
   background-color: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 9999;
   padding: 16px;
+  box-sizing: border-box;
 }
 
 .modal-card {
@@ -333,8 +349,10 @@ const submitRefund = (orderId: string) => {
   border-radius: 24px;
   width: 100%;
   max-width: 560px;
-  max-height: 90dvh;
+  max-height: 88vh;
+  max-height: 88dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   box-shadow: 0 20px 40px rgba(78, 42, 50, 0.2);
   display: flex;

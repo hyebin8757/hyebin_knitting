@@ -67,7 +67,11 @@ const nuxtConfig: any = {
       script: [
         { src: "https://developers.kakao.com/sdk/js/kakao.min.js", defer: true },
       ],
-      link: [{ rel: "icon", type: "image/png", href: "/favicon1.png" }],
+      link: [
+        { rel: "icon", type: "image/png", href: "/favicon1.png" },
+        { rel: "preconnect", href: "https://taxlvyiijpanfzwrmuih.supabase.co", crossorigin: "" },
+        { rel: "dns-prefetch", href: "https://taxlvyiijpanfzwrmuih.supabase.co" },
+      ],
     },
   },
 

@@ -57,11 +57,6 @@ const onLogoClick = (e: MouseEvent) => {
         <nuxt-link to="/order" class="nav-link highlight" :class="{ active: isCurrent('/order') }">
           <i class="material-icons nav-icon">edit_document</i> 주문서 작성
         </nuxt-link>
-        <!-- 포토 후기 (추후 적용 예정으로 숨김 처리)
-        <nuxt-link to="/reviews" class="nav-link" :class="{ active: isCurrent('/reviews') }">
-          <i class="material-icons nav-icon">rate_review</i> 포토 후기
-        </nuxt-link>
-        -->
         <button type="button" class="nav-link btn-plain" @click="store.isOrderLookupModalOpen = true">
           <i class="material-icons nav-icon">search</i> 주문 조회
         </button>

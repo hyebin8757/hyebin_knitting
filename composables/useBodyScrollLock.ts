@@ -1,36 +1,26 @@
 import { watch, onUnmounted, type Ref } from "vue";
 
 let lockCount = 0;
-let savedScrollY = 0;
-let previousBodyPosition = "";
-let previousBodyTop = "";
-let previousBodyLeft = "";
-let previousBodyRight = "";
-let previousBodyWidth = "";
-let previousBodyOverflowY = "";
+let previousHtmlOverflow = "";
+let previousBodyOverflow = "";
+let previousHtmlOverscroll = "";
+let previousBodyOverscroll = "";
 
 export const lockBody = () => {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   lockCount++;
   if (lockCount === 1) {
-    // 🔒 현재 스크롤 위치 정확히 캡처
-    savedScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+    previousHtmlOverflow = document.documentElement.style.overflow;
+    previousBodyOverflow = document.body.style.overflow;
+    previousHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    previousBodyOverscroll = document.body.style.overscrollBehavior;
 
-    // 기존 인라인 스타일 백업
-    previousBodyPosition = document.body.style.position;
-    previousBodyTop = document.body.style.top;
-    previousBodyLeft = document.body.style.left;
-    previousBodyRight = document.body.style.right;
-    previousBodyWidth = document.body.style.width;
-    previousBodyOverflowY = document.body.style.overflowY;
-
-    // 🔒 배경을 현재 위치에 고정 (스크롤 탑 점프 100% 방지)
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${savedScrollY}px`;
-    document.body.style.left = "0";
-    document.body.style.right = "0";
-    document.body.style.width = "100%";
-    document.body.style.overflowY = "scroll"; // 스크롤바 유무로 인한 레이아웃 쉬프트 방지
+    // 🔒 iOS Safari에서 position:fixed + 음수 top 사용 시 모달이 화면 밖으로 날아가는 버그 방지
+    // html/body의 overflow와 overscrollBehavior를 잠그면 스크롤 위치가 1px도 움직이지 않고 배경 스크롤만 차단됨
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overscrollBehavior = "none";
+    document.body.style.overscrollBehavior = "none";
 
     document.body.classList.add("modal-open");
   }
@@ -40,22 +30,12 @@ export const unlockBody = () => {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   lockCount = Math.max(0, lockCount - 1);
   if (lockCount === 0) {
-    // 🔓 고정 스타일 원복
-    document.body.style.position = previousBodyPosition;
-    document.body.style.top = previousBodyTop;
-    document.body.style.left = previousBodyLeft;
-    document.body.style.right = previousBodyRight;
-    document.body.style.width = previousBodyWidth;
-    document.body.style.overflowY = previousBodyOverflowY;
+    document.documentElement.style.overflow = previousHtmlOverflow;
+    document.body.style.overflow = previousBodyOverflow;
+    document.documentElement.style.overscrollBehavior = previousHtmlOverscroll;
+    document.body.style.overscrollBehavior = previousBodyOverscroll;
 
     document.body.classList.remove("modal-open");
-
-    // 📍 원래 보고 있던 스크롤 위치로 1px 오차 없이 즉시 복원
-    window.scrollTo({
-      top: savedScrollY,
-      left: 0,
-      behavior: "instant" as ScrollBehavior,
-    });
   }
 };
 

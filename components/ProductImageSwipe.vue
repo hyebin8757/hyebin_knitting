@@ -138,7 +138,7 @@ const handleClick = (e: MouseEvent) => {
     >
       <div
         v-for="(img, idx) in displayImages"
-        :key="`${img}-${idx}`"
+        :key="idx"
         class="swipe-slide"
       >
         <img
@@ -146,6 +146,7 @@ const handleClick = (e: MouseEvent) => {
           :alt="`${alt} ${idx + 1}`"
           class="slide-img"
           loading="lazy"
+          decoding="async"
         />
       </div>
     </div>

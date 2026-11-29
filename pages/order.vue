@@ -217,6 +217,103 @@ const totalProductPrice = computed(() => {
   return selectedItemList.value.reduce((sum, item) => sum + item.subtotal, 0);
 });
 
+// ==============================================================================
+// 🎁 구매 수량 조건에 따른 사은품 선택 로직
+// ==============================================================================
+const totalProductQuantity = computed(() => {
+  return selectedItemList.value.reduce((sum, item) => sum + item.quantity, 0);
+});
+
+const activeGifts = computed(() => {
+  return (store.giftConfig?.gifts || []).filter((g) => g.isActive);
+});
+
+const sortedGiftRules = computed(() => {
+  return [...(store.giftConfig?.rules || [])]
+    .filter((r) => r.minQty > 0 && r.giftCount > 0)
+    .sort((a, b) => a.minQty - b.minQty);
+});
+
+const activeGiftRule = computed(() => {
+  const matched = sortedGiftRules.value.filter((r) => totalProductQuantity.value >= r.minQty);
+  return matched.length > 0 ? matched[matched.length - 1] : null;
+});
+
+const nextGiftRule = computed(() => {
+  return sortedGiftRules.value.find((r) => r.minQty > totalProductQuantity.value) || null;
+});
+
+const allowedGiftCount = computed(() => {
+  if (activeGifts.value.length === 0) return 0;
+  return activeGiftRule.value ? activeGiftRule.value.giftCount : 0;
+});
+
+const selectedGiftQuantities = ref<Record<string, number>>({});
+
+const totalSelectedGiftsCount = computed(() => {
+  return Object.values(selectedGiftQuantities.value).reduce((sum, q) => sum + (Number(q) || 0), 0);
+});
+
+const remainingGiftSlots = computed(() => {
+  return Math.max(0, allowedGiftCount.value - totalSelectedGiftsCount.value);
+});
+
+const selectedGiftsList = computed(() => {
+  return activeGifts.value
+    .map((g) => ({
+      giftId: g.id,
+      giftName: g.name,
+      quantity: selectedGiftQuantities.value[g.id] || 0,
+    }))
+    .filter((g) => g.quantity > 0);
+});
+
+const increaseGiftQty = (giftId: string) => {
+  if (remainingGiftSlots.value <= 0) {
+    store.showToast(`사은품은 최대 ${allowedGiftCount.value}개까지만 선택하실 수 있어요! 🎁`);
+    return;
+  }
+  selectedGiftQuantities.value[giftId] = (selectedGiftQuantities.value[giftId] || 0) + 1;
+};
+
+const decreaseGiftQty = (giftId: string) => {
+  const cur = selectedGiftQuantities.value[giftId] || 0;
+  if (cur > 1) {
+    selectedGiftQuantities.value[giftId] = cur - 1;
+  } else {
+    delete selectedGiftQuantities.value[giftId];
+  }
+};
+
+const toggleGiftCard = (giftId: string) => {
+  const cur = selectedGiftQuantities.value[giftId] || 0;
+  if (cur === 0 && remainingGiftSlots.value > 0) {
+    selectedGiftQuantities.value[giftId] = 1;
+  } else if (cur > 0) {
+    decreaseGiftQty(giftId);
+  }
+};
+
+// 상품 수량이 줄어들어 허용 사은품 수가 감소한 경우 초과 선택분 자동 정리
+watch(allowedGiftCount, (newMax) => {
+  if (newMax <= 0) {
+    selectedGiftQuantities.value = {};
+    return;
+  }
+  let currentTotal = totalSelectedGiftsCount.value;
+  if (currentTotal > newMax) {
+    const updated = { ...selectedGiftQuantities.value };
+    for (const key of Object.keys(updated)) {
+      while (updated[key] > 0 && currentTotal > newMax) {
+        updated[key] -= 1;
+        currentTotal -= 1;
+      }
+      if (updated[key] <= 0) delete updated[key];
+    }
+    selectedGiftQuantities.value = updated;
+  }
+});
+
 // 배송비
 const currentShipping = computed(() => {
   return store.shippingOptions.find((s) => s.id === form.value.shippingId) || store.shippingOptions[0] || SHIPPING_OPTIONS[0];
@@ -262,6 +359,13 @@ const handleOpenConfirmModal = () => {
     store.showAlert("주문하실 뜨개옷을 1개 이상 선택해주세요!", { type: "warning", title: "상품 미선택" });
     return;
   }
+  if (allowedGiftCount.value > 0 && totalSelectedGiftsCount.value < allowedGiftCount.value) {
+    store.showAlert(
+      `사은품 혜택을 ${allowedGiftCount.value}개까지 고르실 수 있어요! (현재 ${totalSelectedGiftsCount.value}/${allowedGiftCount.value}개 선택됨)\n아래 사은품 영역에서 원하시는 사은품을 모두 골라주세요 🎁`,
+      { type: "info", title: "사은품 선택 안내" }
+    );
+    return;
+  }
 
   isConfirmModalOpen.value = true;
 };
@@ -286,6 +390,7 @@ const confirmAndSubmitOrder = async () => {
       address: form.value.address.trim(),
       shippingId: form.value.shippingId,
       items,
+      selectedGifts: selectedGiftsList.value,
       depositorName: form.value.depositorName.trim() || form.value.buyerName.trim(),
       memo: form.value.memo.trim(),
     });
@@ -362,6 +467,7 @@ const resetForNewOrder = () => {
     memo: "",
   };
   selectedQuantities.value = {};
+  selectedGiftQuantities.value = {};
 };
 </script>
 
@@ -415,6 +521,12 @@ const resetForNewOrder = () => {
           <div class="total-bar">
             <span>총 입금하실 금액</span>
             <span class="final-price">{{ submittedOrder.totalAmount.toLocaleString() }}원</span>
+          </div>
+          <div v-if="submittedOrder.selectedGifts && submittedOrder.selectedGifts.length > 0" class="ordered-gifts-summary">
+            <span class="gift-sum-badge">🎁 선택하신 사은품</span>
+            <span class="gift-sum-items">
+              {{ submittedOrder.selectedGifts.map(g => `${g.giftName} × ${g.quantity}개`).join(', ') }}
+            </span>
           </div>
         </div>
 
@@ -718,6 +830,76 @@ const resetForNewOrder = () => {
           </div>
         </div>
 
+        <!-- 🎁 사은품 증정 혜택 & 선택 섹션 -->
+        <div v-if="activeGifts.length > 0 && sortedGiftRules.length > 0" class="form-section-card gift-selection-card" :class="{ 'is-unlocked': allowedGiftCount > 0 }">
+          <div class="gift-section-head">
+            <div class="gift-title-wrap">
+              <span class="gift-emoji">🎁</span>
+              <div>
+                <label class="field-label" style="margin-bottom: 0;">구매 수량별 사은품 고르기</label>
+                <span class="field-sub" v-if="allowedGiftCount === 0">
+                  <template v-if="nextGiftRule">
+                    {{ nextGiftRule.minQty - totalProductQuantity }}개만 더 담으시면 사은품 {{ nextGiftRule.giftCount }}개를 고를 수 있어요!
+                  </template>
+                </span>
+                <span class="field-sub text-pink font-bold" v-else>
+                  {{ activeGiftRule?.minQty }}개 이상 구매 혜택! 사은품 {{ allowedGiftCount }}개를 선택해 주세요 ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }}개 선택됨)
+                </span>
+              </div>
+            </div>
+            <div class="gift-slots-badge font-mono" v-if="allowedGiftCount > 0" :class="{ complete: remainingGiftSlots === 0 }">
+              {{ remainingGiftSlots === 0 ? '✅ 선택 완료' : `${remainingGiftSlots}개 더 선택` }}
+            </div>
+          </div>
+
+          <!-- 조건 안내 칩 목록 -->
+          <div class="gift-rules-bar">
+            <span
+              v-for="rule in sortedGiftRules"
+              :key="rule.id"
+              class="gift-rule-pill"
+              :class="{ achieved: totalProductQuantity >= rule.minQty, current: activeGiftRule?.id === rule.id }"
+            >
+              {{ rule.minQty }}개 이상 ➔ 사은품 {{ rule.giftCount }}개
+            </span>
+          </div>
+
+          <!-- 조건 달성 시 사은품 목록 표시 -->
+          <div v-if="allowedGiftCount > 0" class="gifts-choice-grid">
+            <div
+              v-for="gift in activeGifts"
+              :key="gift.id"
+              class="gift-choice-item"
+              :class="{ selected: (selectedGiftQuantities[gift.id] || 0) > 0 }"
+              @click="toggleGiftCard(gift.id)"
+            >
+              <div class="gift-thumb-box">
+                <img v-if="gift.image" :src="gift.image" :alt="gift.name" class="gift-thumb-img" />
+                <span v-else class="gift-thumb-icon">🎀</span>
+              </div>
+              <div class="gift-choice-info">
+                <span class="gift-choice-name">{{ gift.name }}</span>
+                <span v-if="gift.description" class="gift-choice-desc">{{ gift.description }}</span>
+              </div>
+              <div class="gift-qty-ctrl" @click.stop>
+                <button
+                  type="button"
+                  class="btn-g-qty"
+                  :disabled="!selectedGiftQuantities[gift.id]"
+                  @click="decreaseGiftQty(gift.id)"
+                >-</button>
+                <span class="g-qty-val font-mono">{{ selectedGiftQuantities[gift.id] || 0 }}</span>
+                <button
+                  type="button"
+                  class="btn-g-qty"
+                  :disabled="remainingGiftSlots <= 0"
+                  @click="increaseGiftQty(gift.id)"
+                >+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 필드 6: 배송 방식 선택 -->
         <div class="form-section-card">
           <label class="field-label">배송 방식 <span class="req">*</span></label>
@@ -902,6 +1084,19 @@ const resetForNewOrder = () => {
                     </div>
                     <span class="c-item-price font-mono font-bold">{{ (item.product.price * item.quantity).toLocaleString() }}원</span>
                   </div>
+                </div>
+              </div>
+
+              <!-- 2-2. 선택한 사은품 요약 -->
+              <div v-if="selectedGiftsList.length > 0" class="c-card c-gifts-card">
+                <div class="c-items-head">
+                  <span class="c-items-title">🎁 선택하신 사은품</span>
+                  <span class="c-items-count">{{ totalSelectedGiftsCount }}개</span>
+                </div>
+                <div class="c-gifts-list">
+                  <span v-for="g in selectedGiftsList" :key="g.giftId" class="c-gift-chip">
+                    {{ g.giftName }} × {{ g.quantity }}개
+                  </span>
                 </div>
               </div>
 
@@ -2617,5 +2812,229 @@ const resetForNewOrder = () => {
 .btn-c-submit:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* ==========================================================================
+ * 🎁 구매자 주문서 사은품 선택 섹션 스타일
+ * ========================================================================== */
+.gift-selection-card {
+  background: #fffdfb;
+  border: 1.5px dashed #ffd1dc !important;
+  transition: all 0.2s ease;
+}
+
+.gift-selection-card.is-unlocked {
+  background: linear-gradient(135deg, #fff8fa 0%, #fffdf8 100%);
+  border: 1.5px solid #ff758f !important;
+  box-shadow: 0 4px 16px rgba(255, 77, 109, 0.08);
+}
+
+.gift-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.gift-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gift-emoji {
+  font-size: 1.6rem;
+}
+
+.text-pink {
+  color: #ff4d6d !important;
+}
+
+.gift-slots-badge {
+  background: #fff0f3;
+  color: #ff4d6d;
+  border: 1px solid #ffd6de;
+  padding: 5px 11px;
+  border-radius: 12px;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.gift-slots-badge.complete {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.gift-rules-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.gift-rule-pill {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #8c7a76;
+  background: #f5efe9;
+  padding: 4px 10px;
+  border-radius: 10px;
+}
+
+.gift-rule-pill.achieved {
+  background: #ffe4eb;
+  color: #e11d48;
+}
+
+.gift-rule-pill.current {
+  background: #ff4d6d;
+  color: #ffffff;
+}
+
+.gifts-choice-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gift-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1.5px solid #ebdcd0;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.gift-choice-item.selected {
+  border-color: #ff4d6d;
+  background: #fff7f9;
+}
+
+.gift-thumb-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #fff0f3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.gift-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gift-thumb-icon {
+  font-size: 1.4rem;
+}
+
+.gift-choice-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gift-choice-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.gift-choice-desc {
+  font-size: 0.76rem;
+  color: #7b6b67;
+}
+
+.gift-qty-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-g-qty {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid #e2d2c5;
+  background: #ffffff;
+  font-weight: 800;
+  color: #2b1f1d;
+  cursor: pointer;
+}
+
+.btn-g-qty:hover:not(:disabled) {
+  background: #ff4d6d;
+  color: #ffffff;
+  border-color: #ff4d6d;
+}
+
+.btn-g-qty:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.g-qty-val {
+  min-width: 18px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: #ff4d6d;
+}
+
+.ordered-gifts-summary {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fff5f7;
+  border: 1px solid #ffd6de;
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.gift-sum-badge {
+  font-weight: 800;
+  color: #ff4d6d;
+}
+
+.gift-sum-items {
+  font-weight: 700;
+  color: #2b1f1d;
+}
+
+.c-gifts-card {
+  background: #fff5f7 !important;
+  border-color: #ffd6de !important;
+}
+
+.c-gifts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.c-gift-chip {
+  background: #ffffff;
+  border: 1px solid #ffd6de;
+  color: #e11d48;
+  font-size: 0.8rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 10px;
 }
 </style>

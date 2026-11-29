@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { useRouter } from "vue-router";
-import { useKnittingStore, type OrderItem, type RefundItem, type InquiryItem, type ProductItem, type BuyerGiftRecord } from "~/stores/useKnittingStore";
+import { useKnittingStore, type OrderItem, type RefundItem, type InquiryItem, type ProductItem, type BuyerGiftRecord, type GiftItem, type GiftRuleTier } from "~/stores/useKnittingStore";
 import AdminOrderEditModal from "~/components/AdminOrderEditModal.vue";
 import AdminProductModal from "~/components/AdminProductModal.vue";
 
@@ -274,6 +274,143 @@ const saveGiftModal = async () => {
   if (!editingGiftForm.value.buyerKey) return;
   await store.saveBuyerGift({ ...editingGiftForm.value });
   isGiftModalOpen.value = false;
+};
+
+// ==============================================================================
+// 🎁 주문서 사은품 카탈로그 & 구매 수량별 증정 조건 관리 (등록/수정/삭제)
+// ==============================================================================
+const giftCatalogList = ref<GiftItem[]>([]);
+const giftRulesList = ref<GiftRuleTier[]>([]);
+
+watch(
+  () => store.giftConfig,
+  (newCfg) => {
+    if (newCfg) {
+      giftCatalogList.value = JSON.parse(JSON.stringify(newCfg.gifts || []));
+      giftRulesList.value = JSON.parse(JSON.stringify(newCfg.rules || []));
+    }
+  },
+  { immediate: true, deep: true }
+);
+
+const isGiftCatalogModalOpen = ref(false);
+const isGiftCatalogEditMode = ref(false);
+const editingGiftItem = ref<GiftItem>({
+  id: "",
+  name: "",
+  description: "",
+  image: "",
+  isActive: true,
+});
+
+const openAddGiftItemModal = () => {
+  isGiftCatalogEditMode.value = false;
+  editingGiftItem.value = {
+    id: `gift-${Date.now()}`,
+    name: "",
+    description: "",
+    image: "",
+    isActive: true,
+  };
+  isGiftCatalogModalOpen.value = true;
+};
+
+const openEditGiftItemModal = (gift: GiftItem) => {
+  isGiftCatalogEditMode.value = true;
+  editingGiftItem.value = { ...gift };
+  isGiftCatalogModalOpen.value = true;
+};
+
+const handleGiftImageUpload = (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  if (!input.files || !input.files[0]) return;
+  const file = input.files[0];
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const maxSize = 360;
+      let w = img.width;
+      let h = img.height;
+      if (w > h && w > maxSize) {
+        h = (h * maxSize) / w;
+        w = maxSize;
+      } else if (h >= w && h > maxSize) {
+        w = (w * maxSize) / h;
+        h = maxSize;
+      }
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        editingGiftItem.value.image = canvas.toDataURL("image/jpeg", 0.8);
+      }
+    };
+    img.src = ev.target?.result as string;
+  };
+  reader.readAsDataURL(file);
+};
+
+const saveGiftItemModal = async () => {
+  if (!editingGiftItem.value.name.trim()) {
+    store.showAlert("사은품 이름을 입력해주세요.", { type: "warning", title: "입력 확인" });
+    return;
+  }
+  const updatedGifts = [...giftCatalogList.value];
+  if (isGiftCatalogEditMode.value) {
+    const idx = updatedGifts.findIndex((g) => g.id === editingGiftItem.value.id);
+    if (idx !== -1) {
+      updatedGifts[idx] = { ...editingGiftItem.value, name: editingGiftItem.value.name.trim() };
+    }
+  } else {
+    updatedGifts.push({ ...editingGiftItem.value, name: editingGiftItem.value.name.trim() });
+  }
+  await store.updateGiftConfig({ gifts: updatedGifts, rules: giftRulesList.value });
+  isGiftCatalogModalOpen.value = false;
+};
+
+const toggleGiftItemActive = async (giftId: string) => {
+  const updatedGifts = giftCatalogList.value.map((g) =>
+    g.id === giftId ? { ...g, isActive: !g.isActive } : g
+  );
+  await store.updateGiftConfig({ gifts: updatedGifts, rules: giftRulesList.value });
+};
+
+const deleteGiftItem = (gift: GiftItem) => {
+  store.showConfirm(`'${gift.name}' 사은품을 삭제하시겠습니까?`, {
+    title: "사은품 삭제",
+    type: "error",
+    confirmText: "삭제",
+    onConfirm: async () => {
+      const updatedGifts = giftCatalogList.value.filter((g) => g.id !== gift.id);
+      await store.updateGiftConfig({ gifts: updatedGifts, rules: giftRulesList.value });
+    },
+  });
+};
+
+const addGiftRuleRow = () => {
+  const maxMin = giftRulesList.value.reduce((m, r) => Math.max(m, Number(r.minQty) || 0), 0);
+  giftRulesList.value.push({
+    id: `rule-${Date.now()}`,
+    minQty: maxMin > 0 ? maxMin + 2 : 3,
+    giftCount: 1,
+  });
+};
+
+const removeGiftRuleRow = (idx: number) => {
+  giftRulesList.value.splice(idx, 1);
+};
+
+const saveGiftRules = async () => {
+  for (const r of giftRulesList.value) {
+    if (!r.minQty || r.minQty < 1 || !r.giftCount || r.giftCount < 1) {
+      store.showAlert("구매 수량과 증정 개수는 모두 1개 이상이어야 합니다.", { type: "warning", title: "조건 확인" });
+      return;
+    }
+  }
+  await store.updateGiftConfig({ gifts: giftCatalogList.value, rules: giftRulesList.value });
 };
 
 // 📢 공지 & 주문안내 관리 폼 상태 (이미지 2~5번)
@@ -1136,16 +1273,6 @@ const handleLogout = () => {
 
         <button
           class="tab-btn"
-          :class="{ active: currentTab === 'reviews' }"
-          @click="currentTab = 'reviews'"
-        >
-          <i class="material-icons">photo_camera</i>
-          <span>리뷰 관리</span>
-          <span class="tab-badge">{{ store.reviews.length }}</span>
-        </button>
-
-        <button
-          class="tab-btn"
           :class="{ active: currentTab === 'buyers' }"
           @click="currentTab = 'buyers'"
         >
@@ -1430,6 +1557,12 @@ const handleLogout = () => {
                   <span class="val">
                     {{ order.address }}
                     <button class="btn-mini-copy" @click="copyText(order.address, '배송지 주소')">주소 복사</button>
+                  </span>
+                </div>
+                <div class="info-row" v-if="order.selectedGifts && order.selectedGifts.length > 0">
+                  <span class="lbl">선택 사은품</span>
+                  <span class="val" style="color: #e11d48; font-weight: 800;">
+                    🎁 {{ order.selectedGifts.map(g => `${g.giftName} × ${g.quantity}개`).join(', ') }}
                   </span>
                 </div>
                 <div class="info-row" v-if="order.memo">
@@ -2040,38 +2173,103 @@ const handleLogout = () => {
         </div>
       </div>
 
-      <!-- 탭 4: 리뷰 관리 -->
-      <div v-if="currentTab === 'reviews'" class="tab-panel">
-        <div class="reviews-admin-list">
-          <div v-for="rev in store.reviews" :key="rev.id" class="rev-admin-row">
-            <div class="rev-admin-info">
-              <div class="rev-admin-top">
-                <span class="font-bold">{{ rev.author }}</span>
-                <span class="rev-stars">★ {{ rev.rating }}점</span>
-                <span class="rev-prod-name">{{ rev.productName }}</span>
-                <span class="rev-admin-date">{{ rev.createdAt }}</span>
+      <!-- 탭 4-2: 구매자 통계 & 단골 사은품 관리 -->
+      <div v-if="currentTab === 'buyers'" class="tab-panel">
+        <!-- 🎁 1. 주문서 사은품 카탈로그 & 수량별 증정 조건 관리 -->
+        <div class="gift-config-master-grid">
+          <!-- 좌측: 사은품 목록 관리 (등록/수정/삭제) -->
+          <div class="gift-config-card">
+            <div class="gc-head">
+              <div>
+                <h3 class="gc-title">🎁 사은품 목록 관리</h3>
+                <p class="gc-sub">고객 주문서에서 선택할 수 있는 사은품을 등록·수정·삭제하세요.</p>
               </div>
-              <p class="rev-admin-text">{{ rev.content }}</p>
+              <button type="button" class="btn-gc-add" @click="openAddGiftItemModal">
+                <i class="material-icons">add</i>
+                <span>새 사은품 등록</span>
+              </button>
             </div>
 
-            <div class="rev-admin-actions">
-              <button
-                class="btn-toggle-vis"
-                :class="{ hidden: !rev.isVisible }"
-                @click="store.toggleReviewVisibility(rev.id)"
+            <div v-if="giftCatalogList.length === 0" class="gc-empty">
+              등록된 사은품이 없습니다. 오른쪽 위 '+ 새 사은품 등록'을 눌러 추가해주세요!
+            </div>
+
+            <div v-else class="gc-items-list">
+              <div
+                v-for="gift in giftCatalogList"
+                :key="gift.id"
+                class="gc-item-row"
+                :class="{ inactive: !gift.isActive }"
               >
-                {{ rev.isVisible ? '표시 중' : '숨김 상태' }}
+                <div class="gc-thumb">
+                  <img v-if="gift.image" :src="gift.image" :alt="gift.name" />
+                  <span v-else>🎀</span>
+                </div>
+                <div class="gc-info">
+                  <div class="gc-name-row">
+                    <span class="gc-name">{{ gift.name }}</span>
+                    <span class="gc-status-tag" :class="gift.isActive ? 'on' : 'off'">
+                      {{ gift.isActive ? '노출 중' : '숨김' }}
+                    </span>
+                  </div>
+                  <span v-if="gift.description" class="gc-desc">{{ gift.description }}</span>
+                </div>
+                <div class="gc-actions">
+                  <button
+                    type="button"
+                    class="btn-gc-mini"
+                    @click="toggleGiftItemActive(gift.id)"
+                    :title="gift.isActive ? '주문서에서 숨기기' : '주문서에 노출하기'"
+                  >
+                    {{ gift.isActive ? '숨김' : '노출' }}
+                  </button>
+                  <button type="button" class="btn-gc-mini" @click="openEditGiftItemModal(gift)">수정</button>
+                  <button type="button" class="btn-gc-mini del" @click="deleteGiftItem(gift)">삭제</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 우측: 구매 수량별 증정 개수 조건 설정 -->
+          <div class="gift-config-card">
+            <div class="gc-head">
+              <div>
+                <h3 class="gc-title">📏 수량별 사은품 개수 조건</h3>
+                <p class="gc-sub">예: 3개 이상 구매 시 1개, 5개 이상 구매 시 3개 선택</p>
+              </div>
+              <button type="button" class="btn-gc-add rule" @click="addGiftRuleRow">
+                <i class="material-icons">add</i>
+                <span>조건 추가</span>
               </button>
-              <button class="btn-del-rev" @click="store.deleteReview(rev.id)">
-                삭제
+            </div>
+
+            <div v-if="giftRulesList.length === 0" class="gc-empty">
+              설정된 조건이 없습니다. '+ 조건 추가'를 눌러 구매 수량 조건을 만들어보세요!
+            </div>
+
+            <div v-else class="gc-rules-list">
+              <div v-for="(rule, idx) in giftRulesList" :key="rule.id" class="gc-rule-row">
+                <div class="rule-input-group">
+                  <input v-model.number="rule.minQty" type="number" min="1" class="rule-num-input font-mono" />
+                  <span class="rule-txt">개 이상 구매 시 ➔ 사은품</span>
+                  <input v-model.number="rule.giftCount" type="number" min="1" class="rule-num-input font-mono" />
+                  <span class="rule-txt">개 선택</span>
+                </div>
+                <button type="button" class="btn-rule-del" @click="removeGiftRuleRow(idx)" title="조건 삭제">
+                  <i class="material-icons">delete_outline</i>
+                </button>
+              </div>
+            </div>
+
+            <div class="gc-rules-footer">
+              <button type="button" class="btn-gc-save-rules" @click="saveGiftRules">
+                <i class="material-icons">save</i>
+                <span>사은품 조건 저장하기</span>
               </button>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- 탭 4-2: 구매자 통계 & 단골 사은품 관리 -->
-      <div v-if="currentTab === 'buyers'" class="tab-panel">
         <div class="buyers-stats-header-card">
           <div class="buyers-threshold-box">
             <div class="threshold-title-row">
@@ -2558,6 +2756,65 @@ const handleLogout = () => {
         <div class="gift-modal-footer">
           <button type="button" class="btn-gift-cancel" @click="isGiftModalOpen = false">취소</button>
           <button type="button" class="btn-gift-save" @click="saveGiftModal">저장하기</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 🎁 사은품 카탈로그 등록/수정 모달 -->
+    <div v-if="isGiftCatalogModalOpen" class="gift-modal-overlay" @click.self="isGiftCatalogModalOpen = false">
+      <div class="gift-modal-card">
+        <div class="gift-modal-header">
+          <h3>🎁 {{ isGiftCatalogEditMode ? '사은품 수정' : '새 사은품 등록' }}</h3>
+          <button type="button" class="gift-modal-close" @click="isGiftCatalogModalOpen = false">
+            <i class="material-icons">close</i>
+          </button>
+        </div>
+
+        <div class="gift-modal-body">
+          <div class="gift-form-row">
+            <label>사은품 이름 <span style="color:#ff4d6d;">*</span></label>
+            <input
+              v-model="editingGiftItem.name"
+              type="text"
+              placeholder="예: 미니 리본 핀, 뜨개 꽃 키링"
+            />
+          </div>
+
+          <div class="gift-form-row">
+            <label>간단한 설명 (선택)</label>
+            <input
+              v-model="editingGiftItem.description"
+              type="text"
+              placeholder="예: 가방이나 모자에 달 수 있는 귀여운 포인트 핀"
+            />
+          </div>
+
+          <div class="gift-form-row">
+            <label>사은품 사진 (선택)</label>
+            <div class="gc-img-upload-row">
+              <div v-if="editingGiftItem.image" class="gc-img-preview">
+                <img :src="editingGiftItem.image" alt="미리보기" />
+                <button type="button" class="gc-img-clear" @click="editingGiftItem.image = ''">✕</button>
+              </div>
+              <label class="gc-upload-btn">
+                <i class="material-icons">photo_camera</i>
+                <span>{{ editingGiftItem.image ? '사진 변경' : '사진 올리기' }}</span>
+                <input type="file" accept="image/*" hidden @change="handleGiftImageUpload" />
+              </label>
+            </div>
+          </div>
+
+          <div class="gift-form-row">
+            <label class="gift-checkbox-label">
+              <input v-model="editingGiftItem.isActive" type="checkbox" />
+              <span>고객 주문서에 사은품 노출하기</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="gift-modal-footer">
+          <button type="button" class="btn-gift-cancel" @click="isGiftCatalogModalOpen = false">취소</button>
+          <button type="button" class="btn-gift-save" @click="saveGiftItemModal">저장하기</button>
         </div>
       </div>
     </div>
@@ -6087,5 +6344,315 @@ input:checked + .slider:before {
   .buyers-kpi-strip {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* ==========================================================================
+ * 🎁 사은품 카탈로그 & 수량 조건 설정 스타일
+ * ========================================================================== */
+.gift-config-master-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+@media (max-width: 820px) {
+  .gift-config-master-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gift-config-card {
+  background: #ffffff;
+  border: 1.5px solid #ebdcd0;
+  border-radius: 20px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gc-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.gc-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.gc-sub {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #7b6b67;
+}
+
+.btn-gc-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ff4d6d;
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-gc-add.rule {
+  background: #2b1f1d;
+}
+
+.btn-gc-add i {
+  font-size: 16px;
+}
+
+.gc-empty {
+  background: #faf7f2;
+  border: 1px dashed #d8c6b8;
+  border-radius: 12px;
+  padding: 20px 14px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: #7b6b67;
+}
+
+.gc-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gc-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #faf7f2;
+  border: 1px solid #ebdcd0;
+  border-radius: 12px;
+}
+
+.gc-item-row.inactive {
+  opacity: 0.55;
+}
+
+.gc-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #fff0f3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  font-size: 1.3rem;
+}
+
+.gc-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gc-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gc-name {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.gc-status-tag {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.gc-status-tag.on {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.gc-status-tag.off {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.gc-desc {
+  font-size: 0.76rem;
+  color: #6d5e5b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.btn-gc-mini {
+  background: #ffffff;
+  border: 1px solid #d8c6b8;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #4a3e3d;
+  cursor: pointer;
+}
+
+.btn-gc-mini.del {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.gc-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gc-rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #faf7f2;
+  border: 1px solid #ebdcd0;
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.rule-input-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rule-num-input {
+  width: 52px;
+  text-align: center;
+  border: 1.5px solid #d8c6b8;
+  border-radius: 8px;
+  padding: 5px 4px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #ff4d6d;
+  background: #ffffff;
+}
+
+.rule-txt {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #4a3e3d;
+}
+
+.btn-rule-del {
+  background: none;
+  border: none;
+  color: #dc2626;
+  cursor: pointer;
+  display: flex;
+  padding: 4px;
+}
+
+.gc-rules-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.btn-gc-save-rules {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #10b981;
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 8px 16px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-gc-save-rules i {
+  font-size: 16px;
+}
+
+.gc-img-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gc-img-preview {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #e2d2c5;
+}
+
+.gc-img-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gc-img-clear {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.gc-upload-btn {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: #faf7f2;
+  border: 1.5px dashed #d8c6b8;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #4a3e3d;
 }
 </style>

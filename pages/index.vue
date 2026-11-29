@@ -158,41 +158,6 @@ const handleQuickLookup = () => {
       </div>
     </section>
 
-    <!-- 실시간 구매자 후기 섹션 (추후 적용 예정으로 숨김 처리)
-    <section class="reviews-preview-section">
-      <div class="container">
-        <div class="section-header">
-          <div class="badge-mini">REVIEWS</div>
-          <h2 class="section-title">집사님들의 솔직한 포토 후기</h2>
-          <p class="section-desc">귀여운 인형 착용샷과 만족도 후기를 확인해보세요!</p>
-        </div>
-
-        <div class="reviews-grid">
-          <div v-for="rev in store.reviews.slice(0, 3)" :key="rev.id" class="review-card">
-            <div class="review-top">
-              <div class="stars">
-                <span v-for="s in rev.rating" :key="s">★</span>
-              </div>
-              <span class="rev-date">{{ rev.createdAt }}</span>
-            </div>
-            <div class="rev-product-tag">🏷️ {{ rev.productName }}</div>
-            <p class="rev-content">{{ rev.content }}</p>
-            <div class="rev-author-line">
-              <span class="rev-author">{{ rev.author }}</span>
-              <span class="verified-badge">✓ 실구매 인증</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="reviews-footer-cta">
-          <nuxt-link to="/reviews" class="btn-more-reviews">
-            전체 후기 보러가기 & 후기 남기기 →
-          </nuxt-link>
-        </div>
-      </div>
-    </section>
-    -->
-
     <!-- 하단 빠른 주문조회 배너 -->
     <section class="order-lookup-banner-section">
       <div class="container">
@@ -403,6 +368,8 @@ const handleQuickLookup = () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 180px;
 }
 
 .card-icon-title {
@@ -484,6 +451,8 @@ const handleQuickLookup = () => {
   display: flex;
   flex-direction: column;
   transition: transform 0.2s, box-shadow 0.2s;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 380px;
 }
 
 .product-card:hover {

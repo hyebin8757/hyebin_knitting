@@ -53,7 +53,9 @@ onMounted(() => {
     const observer = new MutationObserver(() => {
       removeBadge();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: false });
+    // 초기 주입 감시 후 5초 뒤 옵저버 자동 해제로 DOM 감시 부하 제거
+    setTimeout(() => observer.disconnect(), 5000);
   }
 });
 </script>
