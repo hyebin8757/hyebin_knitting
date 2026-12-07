@@ -394,8 +394,12 @@ ALTER TABLE public.knitting_orders
 ADD COLUMN IF NOT EXISTS selected_gifts JSONB DEFAULT '[]'::jsonb;
 
 -- ==============================================================================
--- 🔒 11. 상품별 단독 구매 불가 및 최소 주문 수량 조건 컬럼 추가
+-- 🔒 11. 상품별 단독 구매 불가, 최소 주문 수량 조건 및 노출 활성화 컬럼 추가
 -- ==============================================================================
 ALTER TABLE public.knitting_products
 ADD COLUMN IF NOT EXISTS no_solo_purchase BOOLEAN DEFAULT FALSE,
-ADD COLUMN IF NOT EXISTS min_order_qty INT DEFAULT 0;
+ADD COLUMN IF NOT EXISTS min_order_qty INT DEFAULT 0,
+ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
+
+ALTER TABLE public.knitting_settings
+ADD COLUMN IF NOT EXISTS christmas_snow_enabled BOOLEAN DEFAULT TRUE;

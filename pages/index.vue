@@ -4,6 +4,7 @@ import { useRouter, useRoute } from "vue-router";
 import { useKnittingStore } from "~/stores/useKnittingStore";
 import ImageZoomModal from "~/components/ImageZoomModal.vue";
 import FlyingCharacters from "~/components/FlyingCharacters.vue";
+import ChristmasSnowOverlay from "~/components/ChristmasSnowOverlay.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -54,6 +55,9 @@ const handleQuickLookup = () => {
 
 <template>
   <div class="home-page">
+    <!-- ❄️ 크리스마스 시즌 눈 내리는 효과 (관리자에서 ON/OFF 가능) -->
+    <ChristmasSnowOverlay />
+
     <!-- 🧶 도트 3총사 (메인 홈 뷰포트 전체 비행 — 주문서 페이지에서는 미표시) -->
     <FlyingCharacters />
 
@@ -126,7 +130,7 @@ const handleQuickLookup = () => {
 
         <div class="products-grid">
           <div
-            v-for="product in store.products"
+            v-for="product in store.activeProducts"
             :id="`product-${product.id}`"
             :key="product.id"
             class="product-card"

@@ -33,6 +33,7 @@ const form = ref({
   details: "",
   options: [] as string[],
   isPopular: true,
+  isActive: true,
   noSoloPurchase: false,
   minOrderQty: 0,
 });
@@ -94,6 +95,7 @@ watch(
         details: newVal.details || defaultProd?.details || "",
         options: defaultOpts,
         isPopular: newVal.isPopular ?? true,
+        isActive: newVal.isActive !== false,
         noSoloPurchase: newVal.noSoloPurchase ?? false,
         minOrderQty: Number(newVal.minOrderQty) || 0,
       };
@@ -109,6 +111,7 @@ watch(
         details: "100% 핸드메이드 맞춤 뜨개옷으로 인형에 딱 맞게 제작됩니다.",
         options: ["치이카와 (기본)", "우사기 (귀뚫림)", "하치와레"],
         isPopular: true,
+        isActive: true,
         noSoloPurchase: false,
         minOrderQty: 0,
       };
@@ -270,6 +273,7 @@ const handleSave = async () => {
       details: form.value.details.trim(),
       options: form.value.options.map((o) => o.trim()).filter(Boolean),
       isPopular: form.value.isPopular,
+      isActive: Boolean(form.value.isActive),
       noSoloPurchase: Boolean(form.value.noSoloPurchase),
       minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
     });
@@ -286,6 +290,7 @@ const handleSave = async () => {
       details: form.value.details.trim(),
       options: form.value.options.map((o) => o.trim()).filter(Boolean),
       isPopular: form.value.isPopular,
+      isActive: Boolean(form.value.isActive),
       noSoloPurchase: Boolean(form.value.noSoloPurchase),
       minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
     });
@@ -617,7 +622,13 @@ const handleSave = async () => {
               </div>
             </div>
 
-            <!-- 인기 추천 상품 등록 여부 토글 -->
+            <!-- 고객 노출(활성화) & 인기 추천 상품 토글 -->
+            <div class="toggle-row">
+              <label class="toggle-label">
+                <input v-model="form.isActive" type="checkbox" class="toggle-checkbox" />
+                <span class="toggle-text">👁️ 고객 화면(홈/주문서)에 상품 노출 (체크 해제 시 일시 숨김)</span>
+              </label>
+            </div>
             <div class="toggle-row">
               <label class="toggle-label">
                 <input v-model="form.isPopular" type="checkbox" class="toggle-checkbox" />

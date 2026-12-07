@@ -47,6 +47,10 @@ const openEditProductModal = (prod: ProductItem) => {
   isProductModalOpen.value = true;
 };
 
+const handleToggleProductActive = async (productId: string) => {
+  await store.toggleProductActive(productId);
+};
+
 const handleDeleteProduct = async (productId: string) => {
   await store.deleteProduct(productId);
 };
@@ -586,6 +590,8 @@ const settingsForm = ref({
   kakaoNotifyRefund: true,
   kakaoNotifyReview: true,
   kakaoNotifyInquiry: true,
+  // 시즌 테마
+  christmasSnowEnabled: true,
   // 공식 계좌
   bankName: "카카오뱅크",
   accountNumber: "",
@@ -621,6 +627,7 @@ onMounted(async () => {
     kakaoNotifyRefund: store.settings.kakaoNotifyRefund ?? true,
     kakaoNotifyReview: store.settings.kakaoNotifyReview ?? true,
     kakaoNotifyInquiry: store.settings.kakaoNotifyInquiry ?? true,
+    christmasSnowEnabled: store.settings.christmasSnowEnabled ?? true,
     bankName: store.settings.bankName || "카카오뱅크",
     accountNumber: store.settings.accountNumber || "3333-12-8924018",
     accountHolder: store.settings.accountHolder || "전혜빈",
@@ -657,6 +664,7 @@ watch(
       kakaoNotifyRefund: store.settings.kakaoNotifyRefund ?? true,
       kakaoNotifyReview: store.settings.kakaoNotifyReview ?? true,
       kakaoNotifyInquiry: store.settings.kakaoNotifyInquiry ?? true,
+      christmasSnowEnabled: store.settings.christmasSnowEnabled ?? true,
       bankName: store.settings.bankName || "카카오뱅크",
       accountNumber: store.settings.accountNumber || "3333-12-8924018",
       accountHolder: store.settings.accountHolder || "전혜빈",
@@ -1031,6 +1039,17 @@ const testNotificationSound = () => {
   store.showToast("🔔 띵동! 크리스탈 차임벨과 진동이 울렸습니다.", "info");
 };
 
+// ❄️ 크리스마스 눈 효과 즉시 토글
+const handleToggleChristmasSnow = async () => {
+  const nextVal = settingsForm.value.christmasSnowEnabled;
+  await store.updateAdminSettings({ christmasSnowEnabled: nextVal });
+  store.showToast(
+    nextVal
+      ? "❄️ 사용자 화면에 크리스마스 눈 내리는 효과가 켜졌습니다!"
+      : "크리스마스 눈 내리는 효과가 꺼졌습니다."
+  );
+};
+
 // 계좌 및 알림 설정 저장
 const saveSettings = async () => {
   const payload: any = {
@@ -1043,6 +1062,7 @@ const saveSettings = async () => {
     kakaoNotifyRefund: settingsForm.value.kakaoNotifyRefund,
     kakaoNotifyReview: settingsForm.value.kakaoNotifyReview,
     kakaoNotifyInquiry: settingsForm.value.kakaoNotifyInquiry,
+    christmasSnowEnabled: settingsForm.value.christmasSnowEnabled,
     bankName: settingsForm.value.bankName.trim(),
     accountNumber: settingsForm.value.accountNumber.trim(),
     accountHolder: settingsForm.value.accountHolder.trim(),
@@ -1672,9 +1692,14 @@ const handleLogout = () => {
       <div v-if="currentTab === 'products'" class="tab-panel">
         <div class="panel-header products-panel-header">
           <div class="panel-header-titles">
-            <h3 class="panel-title">🧶 주문서 상품 (카탈로그) 목록 관리</h3>
+            <div class="prod-panel-title-wrap">
+              <h3 class="panel-title">🧶 주문서 상품 (카탈로그) 목록 관리</h3>
+              <span class="prod-summary-pill">
+                노출 {{ store.activeProducts.length }}개 · 숨김 {{ store.products.length - store.activeProducts.length }}개
+              </span>
+            </div>
             <p class="panel-desc">
-              홈페이지 카탈로그 및 주문서 페이지에 노출되는 뜨개옷 상품의 사진, 이름, 가격, 태그를 실시간으로 추가·수정할 수 있습니다.
+              홈페이지 카탈로그 및 주문서 페이지에 노출되는 뜨개옷 상품의 사진, 이름, 가격, 태그를 수정하거나 잠깐 숨김(비활성화) 처리할 수 있습니다.
             </p>
           </div>
 
@@ -1706,6 +1731,7 @@ const handleLogout = () => {
             v-for="prod in store.products"
             :key="prod.id"
             class="admin-prod-card"
+            :class="{ 'is-hidden-prod': prod.isActive === false }"
           >
             <!-- 상품 썸네일 & 뱃지 -->
             <div class="prod-card-thumb-wrap" @click="openEditProductModal(prod)">
@@ -1719,13 +1745,21 @@ const handleLogout = () => {
               <span class="prod-photo-count-badge font-mono" title="등록된 사진 수">
                 📸 {{ (prod.images && prod.images.length) || 1 }}장
               </span>
+              <div v-if="prod.isActive === false" class="prod-hidden-overlay">
+                <span>🙈 일시 숨김 (비활성)</span>
+              </div>
               <span class="thumb-hover-hint">클릭 시 수정</span>
             </div>
 
             <!-- 상품 텍스트 정보 -->
             <div class="prod-card-content">
               <div class="prod-card-title-row">
-                <h4 class="prod-card-name" @click="openEditProductModal(prod)">{{ prod.name }}</h4>
+                <div class="prod-name-status-row">
+                  <h4 class="prod-card-name" @click="openEditProductModal(prod)">{{ prod.name }}</h4>
+                  <span class="prod-vis-pill" :class="prod.isActive === false ? 'off' : 'on'">
+                    {{ prod.isActive === false ? '숨김' : '노출 중' }}
+                  </span>
+                </div>
                 <span class="prod-card-price font-mono font-bold">{{ prod.price.toLocaleString() }}원</span>
               </div>
 
@@ -1733,6 +1767,16 @@ const handleLogout = () => {
 
               <!-- 카드 액션 버튼들 -->
               <div class="prod-card-actions">
+                <button
+                  type="button"
+                  class="btn-toggle-prod"
+                  :class="prod.isActive === false ? 'is-off' : 'is-on'"
+                  @click="handleToggleProductActive(prod.id)"
+                  :title="prod.isActive === false ? '고객 화면에 다시 노출(활성화)하기' : '고객 화면에서 잠깐 숨김(비활성화) 처리하기'"
+                >
+                  <i class="material-icons">{{ prod.isActive === false ? 'visibility' : 'visibility_off' }}</i>
+                  <span>{{ prod.isActive === false ? '활성화' : '숨김' }}</span>
+                </button>
                 <button
                   type="button"
                   class="btn-edit-prod"
@@ -2480,6 +2524,34 @@ const handleLogout = () => {
       <!-- 탭 5: 휴대폰 알림 & 상점 설정 -->
       <div v-if="currentTab === 'settings'" class="tab-panel">
         <div class="settings-grid">
+          <!-- 🎄 시즌 테마 효과 설정 카드 -->
+          <div class="setting-card">
+            <div class="card-title-group">
+              <span class="card-icon">🎄</span>
+              <div>
+                <h3 class="setting-title">시즌 테마 & 화면 효과</h3>
+                <p class="setting-sub">사용자 홈페이지와 주문서 화면의 시즌 효과를 켜거나 끌 수 있습니다.</p>
+              </div>
+            </div>
+
+            <div class="setting-item">
+              <div class="item-text">
+                <span class="item-name">❄️ 크리스마스 눈 내리는 효과</span>
+                <span class="item-desc">켜져 있으면 고객 화면 전체에 부드러운 눈송이가 내립니다. (스위치 클릭 시 즉시 반영)</span>
+              </div>
+              <div class="item-action">
+                <label class="switch">
+                  <input
+                    type="checkbox"
+                    v-model="settingsForm.christmasSnowEnabled"
+                    @change="handleToggleChristmasSnow"
+                  />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
           <!-- 알림 설정 카드 (휴대폰 알림 핵심) -->
           <div class="setting-card highlight-card">
             <div class="card-title-group">
@@ -4160,6 +4232,23 @@ const handleLogout = () => {
   margin-top: 14px;
 }
 
+.prod-panel-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.prod-summary-pill {
+  background: #fff0f3;
+  border: 1px solid #ffd6de;
+  color: #e11d48;
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
 .admin-prod-card {
   background: #ffffff;
   border: 1.5px solid #ebdcd0;
@@ -4168,13 +4257,44 @@ const handleLogout = () => {
   display: flex;
   flex-direction: column;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.03);
-  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s, opacity 0.2s;
+}
+
+.admin-prod-card.is-hidden-prod {
+  background: #f9fafb;
+  border-color: #e5e7eb;
+}
+
+.admin-prod-card.is-hidden-prod .prod-card-thumb {
+  opacity: 0.5;
+  filter: grayscale(40%);
 }
 
 .admin-prod-card:hover {
   transform: translateY(-2px);
   border-color: #ffccd5;
   box-shadow: 0 8px 20px rgba(255, 77, 109, 0.1);
+}
+
+.prod-hidden-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.prod-hidden-overlay span {
+  background: rgba(17, 24, 39, 0.84);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 .prod-card-thumb-wrap {
@@ -4258,6 +4378,33 @@ const handleLogout = () => {
   gap: 4px;
 }
 
+.prod-name-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.prod-vis-pill {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.prod-vis-pill.on {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.prod-vis-pill.off {
+  background: #e5e7eb;
+  color: #4b5563;
+}
+
 .prod-card-name {
   font-size: 0.98rem;
   font-weight: 800;
@@ -4289,14 +4436,55 @@ const handleLogout = () => {
 
 .prod-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   border-top: 1px dashed #ebdcd0;
   padding-top: 10px;
   margin-top: 4px;
 }
 
+.btn-toggle-prod {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 0.79rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-toggle-prod .material-icons,
+.btn-edit-prod .material-icons,
+.btn-del-prod .material-icons {
+  font-size: 16px;
+}
+
+.btn-toggle-prod.is-on {
+  background: #f3f4f6;
+  border: 1px solid #d1d5db;
+  color: #4b5563;
+}
+
+.btn-toggle-prod.is-on:hover {
+  background: #e5e7eb;
+}
+
+.btn-toggle-prod.is-off {
+  background: #ecfdf5;
+  border: 1px solid #86efac;
+  color: #15803d;
+}
+
+.btn-toggle-prod.is-off:hover {
+  background: #dcfce7;
+}
+
 .btn-edit-prod {
-  flex: 2;
+  flex: 1.4;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5583,9 +5771,11 @@ input:checked + .slider:before {
     padding-top: 6px;
   }
 
+  .btn-toggle-prod,
   .btn-edit-prod,
   .btn-del-prod {
     width: 100%;
+    flex: none;
     padding: 6px;
     font-size: 0.74rem;
   }

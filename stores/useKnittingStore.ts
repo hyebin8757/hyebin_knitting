@@ -80,6 +80,7 @@ export interface ProductItem {
   details?: string;
   options?: string[]; // 🏷️ 세부 종류 (체크박스 옵션 목록: 예: ['치이카와 (기본)', '우사기 (귀뚫림)'])
   isPopular?: boolean;
+  isActive?: boolean;       // 👁️ 노출/활성화 여부 (false면 고객 화면에서 일시 숨김 처리)
   noSoloPurchase?: boolean; // 🔒 단독 구매 불가 여부 (다른 일반 상품과 함께 주문해야 함)
   minOrderQty?: number;     // 🔒 최소 총 주문 수량 조건 (예: 3이면 전체 주문 수량 3개 이상일 때만 구매 가능)
 }
@@ -235,6 +236,8 @@ export interface AdminSettings {
   kakaoNotifyRefund: boolean;
   kakaoNotifyReview: boolean;
   kakaoNotifyInquiry: boolean;
+  // 시즌/화면 효과
+  christmasSnowEnabled?: boolean;
   // 계좌 정보
   bankName: string;
   accountNumber: string;
@@ -566,6 +569,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
   const products = ref<ProductItem[]>([...INITIAL_PRODUCTS]);
   // 🗑️ 관리자가 명시적으로 삭제한 상품 ID 영구 블랙리스트 (재실행 시 Supabase 등에서 강제 부활 차단)
   const deletedProductIds = ref<string[]>(["apple_devil", "peach_sailor"]);
+  // 🙈 관리자가 잠깐 숨김(비활성화) 처리한 상품 ID 목록 (DB 컬럼 미존재 시에도 gift_config JSONB 백업으로 동기화)
+  const hiddenProductIds = ref<string[]>([]);
+  // 🛍️ 고객(메인/주문서) 화면에 실제로 노출되는 활성 상품 목록
+  const activeProducts = computed(() => products.value.filter((p) => p.isActive !== false));
   const orders = ref<OrderItem[]>([...INITIAL_ORDERS]);
   const refunds = ref<RefundItem[]>([]);
   const inquiries = ref<InquiryItem[]>([...INITIAL_INQUIRIES]);
@@ -700,6 +707,8 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     kakaoNotifyRefund: true,
     kakaoNotifyReview: true,
     kakaoNotifyInquiry: true,
+    // 시즌/화면 효과
+    christmasSnowEnabled: true,
     // 공식 계좌 정보
     bankName: "케이뱅크",
     accountNumber: "100-136-220182",
@@ -751,6 +760,19 @@ export const useKnittingStore = defineStore("knittingStore", () => {
         }
       }
 
+      // 🙈 일시 숨김 처리된 상품 ID 목록 로드
+      const storedHidden = localStorage.getItem("knitting_hidden_product_ids");
+      if (storedHidden) {
+        try {
+          const parsed = JSON.parse(storedHidden);
+          if (Array.isArray(parsed)) {
+            hiddenProductIds.value = Array.from(new Set(parsed.map(String)));
+          }
+        } catch (e) {
+          console.error("Failed to parse hidden product ids:", e);
+        }
+      }
+
       const storedProducts = localStorage.getItem("knitting_products");
       if (storedProducts) {
         try {
@@ -761,8 +783,12 @@ export const useKnittingStore = defineStore("knittingStore", () => {
               .map((p) => {
               const defaultProd = INITIAL_PRODUCTS.find((ip) => ip.id === p.id);
               const hasOptions = Array.isArray(p.options) && p.options.length > 0;
+              const isActive = p.isActive !== undefined
+                ? Boolean(p.isActive)
+                : !hiddenProductIds.value.includes(p.id);
               return {
                 ...p,
+                isActive,
                 images: (p.images && Array.isArray(p.images) && p.images.length > 0)
                   ? p.images
                   : (p.image ? [p.image] : []),
@@ -778,7 +804,12 @@ export const useKnittingStore = defineStore("knittingStore", () => {
         }
       } else {
         // 로컬스토리지에 상품이 없더라도 삭제된 상품은 초기값에서 제외
-        products.value = INITIAL_PRODUCTS.filter((p) => !deletedProductIds.value.includes(p.id));
+        products.value = INITIAL_PRODUCTS
+          .filter((p) => !deletedProductIds.value.includes(p.id))
+          .map((p) => ({
+            ...p,
+            isActive: !hiddenProductIds.value.includes(p.id),
+          }));
       }
 
       const storedOrders = localStorage.getItem("knitting_orders");
@@ -1027,41 +1058,8 @@ export const useKnittingStore = defineStore("knittingStore", () => {
             .maybeSingle(),
         ]);
 
-        const pData = prodRes?.data;
-        if (pData && pData.length > 0) {
-          // 🗑️ 관리자가 삭제한 상품은 Supabase DB에 남아있더라도 복원 차단
-          const activeRows = pData.filter((row: any) => !deletedProductIds.value.includes(row.id));
-          products.value = activeRows.map((row: any) => {
-            const defaultProd = INITIAL_PRODUCTS.find((p) => p.id === row.id);
-            const hasDbOptions = Array.isArray(row.options) && row.options.length > 0;
-            const options = hasDbOptions
-              ? row.options
-              : (defaultProd?.options ? [...defaultProd.options] : []);
-            const details = row.details || defaultProd?.details || "";
-
-            const existingLocal = products.value.find((lp) => lp.id === row.id);
-            return {
-              id: row.id,
-              name: row.name,
-              price: row.price,
-              image: row.image,
-              images: row.images || [row.image],
-              tag: row.tag || "BEST",
-              badgeColor: row.badge_color || "#ff4d6d",
-              description: row.description || "",
-              details,
-              options,
-              isPopular: row.is_popular ?? false,
-              noSoloPurchase: row.no_solo_purchase ?? existingLocal?.noSoloPurchase ?? false,
-              minOrderQty: (row.min_order_qty !== undefined && row.min_order_qty !== null)
-                ? Number(row.min_order_qty)
-                : (existingLocal?.minOrderQty ?? 0),
-            };
-          });
-          safeSetItem("knitting_products", products.value);
-        }
-
         const nData = noticeRes?.data;
+        let hasCloudHiddenList = false;
         if (nData) {
           siteNotices.value = {
             noticeContent: nData.notice_content || siteNotices.value.noticeContent,
@@ -1080,11 +1078,77 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           }
 
           if (nData.gift_config && Array.isArray(nData.gift_config.gifts) && Array.isArray(nData.gift_config.rules)) {
-            giftConfig.value = nData.gift_config;
+            giftConfig.value = {
+              gifts: nData.gift_config.gifts,
+              rules: nData.gift_config.rules,
+            };
             safeSetItem("knitting_gift_config", giftConfig.value);
           }
 
+          if (nData.gift_config && Array.isArray(nData.gift_config.hiddenProductIds)) {
+            hasCloudHiddenList = true;
+            hiddenProductIds.value = Array.from(new Set(nData.gift_config.hiddenProductIds.map(String)));
+            safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
+          }
+
+          if (nData.gift_config && typeof nData.gift_config.christmasSnowEnabled === "boolean") {
+            settings.value = {
+              ...settings.value,
+              christmasSnowEnabled: nData.gift_config.christmasSnowEnabled,
+            };
+            safeSetItem("knitting_settings", settings.value);
+          }
+
           safeSetItem("knitting_site_notices", siteNotices.value);
+        }
+
+        const pData = prodRes?.data;
+        if (pData && pData.length > 0) {
+          // 🗑️ 관리자가 삭제한 상품은 Supabase DB에 남아있더라도 복원 차단
+          const activeRows = pData.filter((row: any) => !deletedProductIds.value.includes(row.id));
+          products.value = activeRows.map((row: any) => {
+            const defaultProd = INITIAL_PRODUCTS.find((p) => p.id === row.id);
+            const hasDbOptions = Array.isArray(row.options) && row.options.length > 0;
+            const options = hasDbOptions
+              ? row.options
+              : (defaultProd?.options ? [...defaultProd.options] : []);
+            const details = row.details || defaultProd?.details || "";
+
+            const existingLocal = products.value.find((lp) => lp.id === row.id);
+            const resolvedActive = (row.is_active !== undefined && row.is_active !== null)
+              ? Boolean(row.is_active)
+              : hasCloudHiddenList
+                ? !hiddenProductIds.value.includes(row.id)
+                : (hiddenProductIds.value.includes(row.id) ? false : (existingLocal?.isActive ?? true));
+
+            return {
+              id: row.id,
+              name: row.name,
+              price: row.price,
+              image: row.image,
+              images: row.images || [row.image],
+              tag: row.tag || "BEST",
+              badgeColor: row.badge_color || "#ff4d6d",
+              description: row.description || "",
+              details,
+              options,
+              isPopular: row.is_popular ?? false,
+              isActive: resolvedActive,
+              noSoloPurchase: row.no_solo_purchase ?? existingLocal?.noSoloPurchase ?? false,
+              minOrderQty: (row.min_order_qty !== undefined && row.min_order_qty !== null)
+                ? Number(row.min_order_qty)
+                : (existingLocal?.minOrderQty ?? 0),
+            };
+          });
+          hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
+          safeSetItem("knitting_products", products.value);
+          safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
+        } else if (hasCloudHiddenList) {
+          products.value = products.value.map((p) => ({
+            ...p,
+            isActive: !hiddenProductIds.value.includes(p.id),
+          }));
+          safeSetItem("knitting_products", products.value);
         }
 
         const sData = settingRes?.data;
@@ -1224,6 +1288,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           kakaoNotifyRefund: sData.kakao_notify_refund ?? true,
           kakaoNotifyReview: sData.kakao_notify_review ?? true,
           kakaoNotifyInquiry: sData.kakao_notify_inquiry ?? true,
+          christmasSnowEnabled:
+            sData.christmas_snow_enabled !== undefined && sData.christmas_snow_enabled !== null
+              ? Boolean(sData.christmas_snow_enabled)
+              : (settings.value.christmasSnowEnabled ?? true),
         };
         safeSetItem("knitting_settings", settings.value);
       }
@@ -1435,6 +1503,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     safeSetItem("knitting_site_notices", siteNotices.value);
     safeSetItem("knitting_shipping_options", shippingOptions.value);
     safeSetItem("knitting_products", products.value);
+    safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
     safeSetItem("knitting_orders", orders.value);
     safeSetItem("knitting_refunds", refunds.value);
     safeSetItem("knitting_inquiries", inquiries.value);
@@ -2351,7 +2420,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     try {
       const client = getSupabase();
       if (client) {
-        const { error } = await client.from("knitting_settings").upsert({
+        const upsertPayload: any = {
           id: "main_settings",
           admin_password: settings.value.adminPassword,
           sound_alert_enabled: settings.value.soundAlertEnabled,
@@ -2363,12 +2432,31 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           kakao_notify_refund: settings.value.kakaoNotifyRefund,
           kakao_notify_review: settings.value.kakaoNotifyReview,
           kakao_notify_inquiry: settings.value.kakaoNotifyInquiry,
+          christmas_snow_enabled: settings.value.christmasSnowEnabled !== false,
           bank_name: settings.value.bankName,
           account_number: settings.value.accountNumber,
           account_holder: settings.value.accountHolder,
           updated_at: new Date().toISOString(),
-        });
-        if (error) console.warn("[Supabase] Settings update error:", error);
+        };
+        const { error } = await client.from("knitting_settings").upsert(upsertPayload);
+        if (error) {
+          delete upsertPayload.christmas_snow_enabled;
+          const { error: retryErr } = await client.from("knitting_settings").upsert(upsertPayload);
+          if (retryErr) console.warn("[Supabase] Settings update error:", retryErr);
+        }
+
+        // ❄️ gift_config JSONB 백업에도 함께 동기화 (별도 DB 마이그레이션 없이 즉시 반영)
+        await client
+          .from("knitting_site_notices")
+          .update({
+            gift_config: {
+              ...giftConfig.value,
+              hiddenProductIds: hiddenProductIds.value,
+              christmasSnowEnabled: settings.value.christmasSnowEnabled !== false,
+            },
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", "main_notices");
       }
     } catch (e) {
       console.warn("[Supabase] Settings sync error:", e);
@@ -2503,6 +2591,30 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     }
   };
 
+  // 🌐 숨김 상품 ID 목록을 gift_config JSONB 백업에도 함께 동기화 (별도 DB 마이그레이션 없이 즉시 동작)
+  const syncHiddenProductsBackup = async () => {
+    hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
+    safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
+    try {
+      const client = getSupabase();
+      if (client) {
+        await client
+          .from("knitting_site_notices")
+          .update({
+            gift_config: {
+              ...giftConfig.value,
+              hiddenProductIds: hiddenProductIds.value,
+              christmasSnowEnabled: settings.value.christmasSnowEnabled !== false,
+            },
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", "main_notices");
+      }
+    } catch (e) {
+      console.warn("Supabase syncHiddenProductsBackup failed", e);
+    }
+  };
+
   // 🛍️ 관리자 전용: 주문서 상품(카탈로그) 추가 (최대 5장 사진 지원)
   const addProduct = async (productData: Omit<ProductItem, "id">) => {
     const id = `prod_${Date.now()}`;
@@ -2514,10 +2626,12 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     const newProduct: ProductItem = {
       id,
       ...productData,
+      isActive: productData.isActive !== false,
       image: mainImage,
       images: rawImages.length > 0 ? rawImages : [mainImage],
     };
     products.value.unshift(newProduct);
+    hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
     saveToLocalStorage();
 
     // 🌐 Supabase 비동기 동기화
@@ -2536,12 +2650,14 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           details: newProduct.details || "",
           options: newProduct.options || [],
           is_popular: Boolean(newProduct.isPopular),
+          is_active: Boolean(newProduct.isActive !== false),
           no_solo_purchase: Boolean(newProduct.noSoloPurchase),
           min_order_qty: Number(newProduct.minOrderQty) || 0,
           order_num: 0,
         };
         const { error } = await client.from("knitting_products").insert(payload);
         if (error) {
+          delete payload.is_active;
           delete payload.no_solo_purchase;
           delete payload.min_order_qty;
           const { error: retryErr } = await client.from("knitting_products").insert(payload);
@@ -2550,6 +2666,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       }
     } catch (e) {
       console.warn("Supabase addProduct background sync failed", e);
+    }
+
+    if (newProduct.isActive === false) {
+      await syncHiddenProductsBackup();
     }
 
     showToast(`'${newProduct.name}' 상품이 성공적으로 등록되었습니다! 🎉`);
@@ -2581,6 +2701,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       image: mainImage,
       images: nextImages,
     };
+    hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
     saveToLocalStorage();
 
     // 🌐 Supabase 비동기 동기화
@@ -2599,12 +2720,14 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           details: prod.details || "",
           options: prod.options || [],
           is_popular: Boolean(prod.isPopular),
+          is_active: prod.isActive !== false,
           no_solo_purchase: Boolean(prod.noSoloPurchase),
           min_order_qty: Number(prod.minOrderQty) || 0,
           updated_at: new Date().toISOString(),
         };
         const { error } = await client.from("knitting_products").update(updatePayload).eq("id", id);
         if (error) {
+          delete updatePayload.is_active;
           delete updatePayload.no_solo_purchase;
           delete updatePayload.min_order_qty;
           const { error: retryErr } = await client.from("knitting_products").update(updatePayload).eq("id", id);
@@ -2615,7 +2738,53 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       console.warn("Supabase updateProduct background sync failed", e);
     }
 
+    await syncHiddenProductsBackup();
+
     showToast(`'${products.value[index].name}' 상품 정보가 안전하게 수정되었습니다! ✨`);
+    return true;
+  };
+
+  // 👁️ 관리자 전용: 상품 노출(활성화) / 일시 숨김(비활성화) 빠른 토글
+  const toggleProductActive = async (id: string) => {
+    const index = products.value.findIndex((p) => p.id === id);
+    if (index === -1) return false;
+
+    const currentActive = products.value[index].isActive !== false;
+    const nextActive = !currentActive;
+
+    products.value[index] = {
+      ...products.value[index],
+      isActive: nextActive,
+    };
+    hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
+    saveToLocalStorage();
+
+    try {
+      const client = getSupabase();
+      if (client) {
+        const { error } = await client
+          .from("knitting_products")
+          .update({
+            is_active: nextActive,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", id);
+        if (error) {
+          console.warn("[Supabase] toggleProductActive is_active fallback:", error);
+        }
+      }
+    } catch (e) {
+      console.warn("Supabase toggleProductActive sync failed", e);
+    }
+
+    await syncHiddenProductsBackup();
+
+    const prodName = products.value[index].name;
+    showToast(
+      nextActive
+        ? `'${prodName}' 상품이 다시 노출(활성화)되었습니다! ✨`
+        : `'${prodName}' 상품이 일시 숨김(비활성화) 처리되었습니다. 🙈`
+    );
     return true;
   };
 
@@ -2657,9 +2826,15 @@ export const useKnittingStore = defineStore("knittingStore", () => {
   // 🛍️ 관리자 전용: 기본 상품으로 복구
   const resetProductsToDefault = () => {
     deletedProductIds.value = [];
+    hiddenProductIds.value = [];
     safeSetItem("knitting_deleted_product_ids", []);
-    products.value = JSON.parse(JSON.stringify(INITIAL_PRODUCTS));
+    safeSetItem("knitting_hidden_product_ids", []);
+    products.value = JSON.parse(JSON.stringify(INITIAL_PRODUCTS)).map((p: ProductItem) => ({
+      ...p,
+      isActive: true,
+    }));
     saveToLocalStorage();
+    syncHiddenProductsBackup();
     showToast("초기 기본 상품 목록으로 복원되었습니다.");
   };
 
@@ -3018,7 +3193,11 @@ export const useKnittingStore = defineStore("knittingStore", () => {
         const { error } = await client
           .from("knitting_site_notices")
           .update({
-            gift_config: giftConfig.value,
+            gift_config: {
+              ...giftConfig.value,
+              hiddenProductIds: hiddenProductIds.value,
+              christmasSnowEnabled: settings.value.christmasSnowEnabled !== false,
+            },
             updated_at: new Date().toISOString(),
           })
           .eq("id", "main_notices");
@@ -3036,7 +3215,9 @@ export const useKnittingStore = defineStore("knittingStore", () => {
 
   return {
     products,
+    activeProducts,
     deletedProductIds,
+    hiddenProductIds,
     orders,
     refunds,
     inquiries,
@@ -3096,6 +3277,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     deleteOrder,
     addProduct,
     updateProduct,
+    toggleProductActive,
     deleteProduct,
     resetProductsToDefault,
     updateSiteNotices,

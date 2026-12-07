@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useKnittingStore, SHIPPING_OPTIONS, type OrderItem } from "~/stores/useKnittingStore";
 import ImageZoomModal from "~/components/ImageZoomModal.vue";
+import ChristmasSnowOverlay from "~/components/ChristmasSnowOverlay.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -58,10 +59,10 @@ const submittedOrder = ref<OrderItem | null>(null);
 const isSubmitting = ref(false);
 
 onMounted(() => {
-  // URL 쿼리에 select가 있으면 해당 상품 1개 자동 선택
+  // URL 쿼리에 select가 있으면 해당 상품 1개 자동 선택 (노출 활성 상품만)
   const querySelect = route.query.select as string;
   if (querySelect) {
-    const p = store.products.find((prod) => prod.id === querySelect);
+    const p = store.activeProducts.find((prod) => prod.id === querySelect);
     if (p) {
       if (p.options && p.options.length > 0) {
         if (!selectedOptionQuantities.value[querySelect]) {
@@ -175,7 +176,7 @@ const selectedItemList = computed(() => {
     subtotal: number;
   }[] = [];
 
-  for (const product of store.products) {
+  for (const product of store.activeProducts) {
     if (product.options && product.options.length > 0) {
       const opts = selectedOptionQuantities.value[product.id] || {};
       for (const [optName, optQty] of Object.entries(opts)) {
@@ -504,6 +505,9 @@ const resetForNewOrder = () => {
 
 <template>
   <div class="order-page">
+    <!-- ❄️ 크리스마스 시즌 눈 내리는 효과 (관리자에서 ON/OFF 가능) -->
+    <ChristmasSnowOverlay />
+
     <div class="order-container">
       <!-- 주문 완료 화면 -->
       <div v-if="submittedOrder" class="order-success-card">
@@ -725,7 +729,7 @@ const resetForNewOrder = () => {
 
           <div class="form-products-grid">
             <div
-              v-for="product in store.products"
+              v-for="product in store.activeProducts"
               :key="product.id"
               class="form-product-item"
               :class="{ selected: getQuantity(product.id) > 0 }"
