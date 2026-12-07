@@ -399,6 +399,7 @@ ADD COLUMN IF NOT EXISTS selected_gifts JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.knitting_products
 ADD COLUMN IF NOT EXISTS no_solo_purchase BOOLEAN DEFAULT FALSE,
 ADD COLUMN IF NOT EXISTS min_order_qty INT DEFAULT 0,
+ADD COLUMN IF NOT EXISTS required_other_qty INT DEFAULT 0,
 ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
 
 ALTER TABLE public.knitting_settings

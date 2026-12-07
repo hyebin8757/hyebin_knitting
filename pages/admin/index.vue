@@ -105,6 +105,7 @@ interface BuyerStatItem {
 }
 
 const buyerStats = computed<BuyerStatItem[]>(() => {
+  if (currentTab.value !== "buyers") return [];
   const map = new Map<string, {
     buyerKey: string;
     buyerName: string;
@@ -294,7 +295,7 @@ watch(
       giftRulesList.value = JSON.parse(JSON.stringify(newCfg.rules || []));
     }
   },
-  { immediate: true, deep: true }
+  { immediate: true }
 );
 
 const isGiftCatalogModalOpen = ref(false);
@@ -457,6 +458,66 @@ watch(
   },
   { deep: true }
 );
+
+// 🔔 사용자 홈페이지 공지 팝업 알림창 관리 상태
+const popupForm = ref({
+  enabled: false,
+  badge: "📢 공지사항",
+  title: "",
+  content: "",
+  buttonText: "",
+  buttonLink: "/order",
+});
+const isSavingPopup = ref(false);
+const isPopupEditorOpen = ref(false);
+
+const syncPopupForm = () => {
+  const p = store.homepagePopup;
+  popupForm.value = {
+    enabled: Boolean(p?.enabled),
+    badge: p?.badge || "📢 공지사항",
+    title: p?.title || "",
+    content: p?.content || "",
+    buttonText: p?.buttonText || "",
+    buttonLink: p?.buttonLink || "/order",
+  };
+};
+
+watch(
+  () => store.homepagePopup,
+  () => {
+    syncPopupForm();
+  },
+  { deep: true, immediate: true }
+);
+
+const handleTogglePopup = async () => {
+  await store.updateHomepagePopup({
+    enabled: popupForm.value.enabled,
+    badge: popupForm.value.badge.trim() || "📢 공지사항",
+    title: popupForm.value.title.trim(),
+    content: popupForm.value.content.trim(),
+    buttonText: popupForm.value.buttonText.trim(),
+    buttonLink: popupForm.value.buttonLink.trim() || "/order",
+  });
+};
+
+const handleSavePopup = async () => {
+  if (isSavingPopup.value) return;
+  isSavingPopup.value = true;
+  try {
+    await store.updateHomepagePopup({
+      enabled: popupForm.value.enabled,
+      badge: popupForm.value.badge.trim() || "📢 공지사항",
+      title: popupForm.value.title.trim(),
+      content: popupForm.value.content.trim(),
+      buttonText: popupForm.value.buttonText.trim(),
+      buttonLink: popupForm.value.buttonLink.trim() || "/order",
+    });
+  } finally {
+    isSavingPopup.value = false;
+  }
+};
 
 // 마운트 시 최초 배송 목록 동기화
 onMounted(() => {
@@ -691,6 +752,100 @@ const filteredOrders = computed(() => {
   });
 });
 
+// 📄 주문서 페이지네이션 & 카드 접기/펼치기 상태
+const orderPageSize = ref<number>(10);
+const orderCurrentPage = ref<number>(1);
+const expandedOrderIds = ref<Record<string, boolean>>({});
+
+const orderTotalPages = computed(() => {
+  return Math.max(1, Math.ceil(filteredOrders.value.length / orderPageSize.value));
+});
+
+const paginatedOrders = computed(() => {
+  const safePage = Math.min(orderCurrentPage.value, orderTotalPages.value);
+  const start = (safePage - 1) * orderPageSize.value;
+  return filteredOrders.value.slice(start, start + orderPageSize.value);
+});
+
+const orderRangeLabel = computed(() => {
+  const total = filteredOrders.value.length;
+  if (total === 0) return "0건";
+  const safePage = Math.min(orderCurrentPage.value, orderTotalPages.value);
+  const start = (safePage - 1) * orderPageSize.value + 1;
+  const end = Math.min(total, safePage * orderPageSize.value);
+  return `총 ${total}건 (${start}~${end}번)`;
+});
+
+const orderVisiblePages = computed(() => {
+  const total = orderTotalPages.value;
+  const cur = Math.min(orderCurrentPage.value, total);
+  if (total <= 5) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: (number | "...")[] = [1];
+  if (cur > 3) pages.push("...");
+  const start = Math.max(2, cur - 1);
+  const end = Math.min(total - 1, cur + 1);
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (cur < total - 2) pages.push("...");
+  pages.push(total);
+  return pages;
+});
+
+watch([orderStatusFilter, orderSearchQuery, orderPageSize], () => {
+  orderCurrentPage.value = 1;
+});
+
+watch(orderTotalPages, (total) => {
+  if (orderCurrentPage.value > total) {
+    orderCurrentPage.value = total;
+  }
+});
+
+const isOrderExpanded = (orderId: string): boolean => {
+  return Boolean(expandedOrderIds.value[orderId]);
+};
+
+const toggleOrderExpand = (orderId: string) => {
+  expandedOrderIds.value = {
+    ...expandedOrderIds.value,
+    [orderId]: !expandedOrderIds.value[orderId],
+  };
+};
+
+const isAllCurrentPageExpanded = computed(() => {
+  if (paginatedOrders.value.length === 0) return false;
+  return paginatedOrders.value.every((o) => Boolean(expandedOrderIds.value[o.id]));
+});
+
+const toggleAllCurrentPageOrders = () => {
+  const nextState = !isAllCurrentPageExpanded.value;
+  const nextMap = { ...expandedOrderIds.value };
+  for (const o of paginatedOrders.value) {
+    nextMap[o.id] = nextState;
+  }
+  expandedOrderIds.value = nextMap;
+};
+
+const goToOrderPage = (page: number) => {
+  if (page < 1 || page > orderTotalPages.value) return;
+  orderCurrentPage.value = page;
+  if (typeof document !== "undefined") {
+    const el = document.getElementById("orders-list-anchor");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+};
+
+const getOrderItemsSummaryText = (order: Order): string => {
+  if (!order.items || order.items.length === 0) return "상품 없음";
+  const first = `${order.items[0].productName} ×${order.items[0].quantity}`;
+  if (order.items.length === 1) return first;
+  const totalQty = order.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
+  return `${first} 외 ${order.items.length - 1}종 (총 ${totalQty}개)`;
+};
+
 // 🧶 제작 중인 주문 및 상품별 수량 집계
 const isMakingSummaryExpanded = ref(true);
 
@@ -847,6 +1002,11 @@ const copyMakingList = () => {
 
 const jumpToOrder = (orderId: string) => {
   orderSearchQuery.value = orderId;
+  orderCurrentPage.value = 1;
+  expandedOrderIds.value = {
+    ...expandedOrderIds.value,
+    [orderId]: true,
+  };
   if (typeof document !== "undefined") {
     const el = document.getElementById(`order-card-${orderId}`);
     if (el) {
@@ -1433,7 +1593,7 @@ const handleLogout = () => {
                 class="making-prod-card"
               >
                 <div class="making-card-top">
-                  <img v-if="group.image" :src="group.image" :alt="group.baseName" class="making-prod-thumb" />
+                  <img v-if="group.image" :src="group.image" :alt="group.baseName" class="making-prod-thumb" loading="lazy" decoding="async" />
                   <div v-else class="making-prod-thumb-placeholder">🧶</div>
                   <div class="making-prod-info">
                     <span class="making-prod-name">{{ group.baseName }}</span>
@@ -1479,38 +1639,98 @@ const handleLogout = () => {
           <p class="empty-txt">해당 조건의 주문 내역이 없습니다.</p>
         </div>
 
-        <div v-else class="orders-list">
-          <div v-for="order in filteredOrders" :key="order.id" :id="`order-card-${order.id}`" class="admin-order-card">
-            <!-- 상단 바 -->
-            <div class="order-top">
-              <div class="order-id-group">
-                <span class="order-id-txt font-mono">{{ order.id }}</span>
-                <span class="order-time">{{ order.createdAt }}</span>
-              </div>
-              <div class="order-top-right">
-                <span class="status-pill" :style="{ backgroundColor: store.getStatusColor(order.status) }">
-                  {{ store.getStatusLabel(order.status) }}
-                </span>
-                <button
-                  type="button"
-                  class="btn-order-edit-top"
-                  @click="openOrderEditModal(order)"
-                  title="주문서 및 맞춤 사진 수정"
-                >
-                  <i class="material-icons">edit</i>
-                  <span>주문서/사진 수정</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn-order-del-top"
-                  @click="handleDeleteOrder(order)"
-                  title="주문서 영구 삭제"
-                >
-                  <i class="material-icons">delete_outline</i>
-                  <span>삭제</span>
-                </button>
-              </div>
+        <template v-else>
+          <!-- 📄 주문 목록 컨트롤 바 (개수 선택 & 전체 접기/펼치기) -->
+          <div id="orders-list-anchor" class="orders-toolbar">
+            <div class="orders-toolbar-left">
+              <span class="orders-range-pill font-mono">{{ orderRangeLabel }}</span>
+              <button
+                type="button"
+                class="btn-expand-all-orders"
+                @click="toggleAllCurrentPageOrders"
+              >
+                <i class="material-icons">{{ isAllCurrentPageExpanded ? "unfold_less" : "unfold_more" }}</i>
+                <span>{{ isAllCurrentPageExpanded ? "전체 접기" : "전체 펼치기" }}</span>
+              </button>
             </div>
+            <label class="orders-pagesize-wrap">
+              <span class="pagesize-label">보기</span>
+              <select v-model.number="orderPageSize" class="order-page-size-select">
+                <option :value="5">5개</option>
+                <option :value="10">10개</option>
+                <option :value="15">15개</option>
+                <option :value="20">20개</option>
+                <option :value="30">30개</option>
+                <option :value="50">50개</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="orders-list">
+            <div
+              v-for="order in paginatedOrders"
+              :key="order.id"
+              :id="`order-card-${order.id}`"
+              class="admin-order-card"
+              :class="{ 'is-collapsed': !isOrderExpanded(order.id) }"
+            >
+              <!-- 상단 바 -->
+              <div class="order-top">
+                <div class="order-id-group" @click="toggleOrderExpand(order.id)" style="cursor: pointer;">
+                  <span class="order-id-txt font-mono">{{ order.id }}</span>
+                  <span class="order-time">{{ order.createdAt }}</span>
+                </div>
+                <div class="order-top-right">
+                  <span class="status-pill" :style="{ backgroundColor: store.getStatusColor(order.status) }">
+                    {{ store.getStatusLabel(order.status) }}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn-order-edit-top"
+                    @click="openOrderEditModal(order)"
+                    title="주문서 및 맞춤 사진 수정"
+                  >
+                    <i class="material-icons">edit</i>
+                    <span>주문서/사진 수정</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-order-del-top"
+                    @click="handleDeleteOrder(order)"
+                    title="주문서 영구 삭제"
+                  >
+                    <i class="material-icons">delete_outline</i>
+                    <span>삭제</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-order-collapse"
+                    @click="toggleOrderExpand(order.id)"
+                    :title="isOrderExpanded(order.id) ? '주문서 접기' : '주문서 펼치기'"
+                    :aria-expanded="isOrderExpanded(order.id)"
+                  >
+                    <i class="material-icons">{{ isOrderExpanded(order.id) ? "expand_less" : "expand_more" }}</i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 접혀 있을 때 한눈에 보는 요약 바 -->
+              <div
+                v-if="!isOrderExpanded(order.id)"
+                class="order-compact-summary"
+                @click="toggleOrderExpand(order.id)"
+              >
+                <div class="compact-buyer">
+                  <span class="compact-name">👤 {{ order.buyerName }}</span>
+                  <span v-if="order.instagramId" class="compact-insta">@{{ order.instagramId }}</span>
+                </div>
+                <div class="compact-items-row">
+                  <span class="compact-items">{{ getOrderItemsSummaryText(order) }}</span>
+                  <span class="compact-price font-mono">{{ (order.totalAmount || 0).toLocaleString() }}원</span>
+                </div>
+              </div>
+
+              <template v-if="isOrderExpanded(order.id)">
 
             <!-- 맞춤제작 / 주문 첨부 사진 (등록되어 있을 때) -->
             <div v-if="order.customImage" class="order-attached-photo-banner">
@@ -1526,7 +1746,7 @@ const handleLogout = () => {
                 </button>
               </div>
               <div class="photo-banner-body" @click="store.previewImageUrl = order.customImage">
-                <img :src="order.customImage" alt="주문 첨부 사진" class="order-photo-img" />
+                <img :src="order.customImage" alt="주문 첨부 사진" class="order-photo-img" loading="lazy" decoding="async" />
                 <span class="photo-zoom-tag">🔍 클릭 시 원본 확대</span>
               </div>
             </div>
@@ -1600,7 +1820,7 @@ const handleLogout = () => {
                 <h4 class="sec-title">🧶 주문 상품 구성</h4>
                 <div class="items-grid">
                   <div v-for="item in order.items" :key="item.productId" class="order-item-badge">
-                    <img :src="item.image" :alt="item.productName" class="item-img-mini" />
+                    <img :src="item.image" :alt="item.productName" class="item-img-mini" loading="lazy" decoding="async" />
                     <div class="item-meta">
                       <span class="item-title">{{ item.productName }}</span>
                       <span class="item-price-qty">{{ item.price.toLocaleString() }}원 × {{ item.quantity }}개</span>
@@ -1684,8 +1904,46 @@ const handleLogout = () => {
                 </button>
               </div>
             </div>
+              </template>
           </div>
         </div>
+
+          <!-- 📄 주문서 페이지네이션 -->
+          <div v-if="orderTotalPages > 1" class="orders-pagination">
+            <button
+              type="button"
+              class="page-nav-btn"
+              :disabled="orderCurrentPage <= 1"
+              @click="goToOrderPage(orderCurrentPage - 1)"
+            >
+              ‹ 이전
+            </button>
+
+            <div class="page-numbers">
+              <template v-for="(p, idx) in orderVisiblePages" :key="`${p}-${idx}`">
+                <span v-if="p === '...'" class="page-ellipsis">…</span>
+                <button
+                  v-else
+                  type="button"
+                  class="page-num-btn font-mono"
+                  :class="{ active: p === orderCurrentPage }"
+                  @click="goToOrderPage(p)"
+                >
+                  {{ p }}
+                </button>
+              </template>
+            </div>
+
+            <button
+              type="button"
+              class="page-nav-btn"
+              :disabled="orderCurrentPage >= orderTotalPages"
+              @click="goToOrderPage(orderCurrentPage + 1)"
+            >
+              다음 ›
+            </button>
+          </div>
+        </template>
       </div>
 
       <!-- 탭: 주문서 상품 (카탈로그) 관리 -->
@@ -1735,7 +1993,7 @@ const handleLogout = () => {
           >
             <!-- 상품 썸네일 & 뱃지 -->
             <div class="prod-card-thumb-wrap" @click="openEditProductModal(prod)">
-              <img :src="prod.image" :alt="prod.name" class="prod-card-thumb" />
+              <img :src="prod.image" :alt="prod.name" class="prod-card-thumb" loading="lazy" decoding="async" />
               <span
                 class="prod-badge-tag"
                 :style="{ backgroundColor: prod.badgeColor || '#ff4d6d' }"
@@ -1809,6 +2067,166 @@ const handleLogout = () => {
             <p class="panel-desc">
               메인 홈페이지 공지사항, 주문서 상단 안내문(공지/배송/유의/세탁주의), 공식 입금 계좌, 공방 소개글을 관리자가 직접 수정하고 실시간으로 반영합니다.
             </p>
+          </div>
+        </div>
+
+        <!-- 🔔 홈페이지 공지 팝업 알림창 설정 카드 (접기/펼치기 토글) -->
+        <div
+          class="notice-editor-card card-notice-pink popup-admin-card"
+          :class="{ 'is-collapsed': !isPopupEditorOpen }"
+        >
+          <div class="popup-admin-header">
+            <div
+              class="popup-admin-title-wrap clickable"
+              @click="isPopupEditorOpen = !isPopupEditorOpen"
+            >
+              <span class="editor-badge bg-badge-pink">팝업 알림</span>
+              <div class="editor-header-meta">
+                <h4 class="editor-title">🔔 홈페이지 공지 팝업 알림창 설정</h4>
+                <span class="editor-hint">
+                  {{
+                    popupForm.enabled
+                      ? `노출 중 · ${popupForm.title || "제목 없음"}`
+                      : "꺼짐 · 홈페이지 첫 화면 공지 팝업 ('일주일 안보이기' 지원)"
+                  }}
+                </span>
+              </div>
+            </div>
+            <div class="popup-header-controls">
+              <div class="popup-toggle-wrap">
+                <span class="popup-toggle-label" :class="{ on: popupForm.enabled }">
+                  {{ popupForm.enabled ? "ON" : "OFF" }}
+                </span>
+                <label class="switch" title="공지 팝업 사용 ON/OFF">
+                  <input
+                    type="checkbox"
+                    v-model="popupForm.enabled"
+                    @change="handleTogglePopup"
+                  />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <button
+                type="button"
+                class="btn-popup-collapse"
+                @click="isPopupEditorOpen = !isPopupEditorOpen"
+              >
+                {{ isPopupEditorOpen ? "접기 ▲" : "설정 열기 ▼" }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="isPopupEditorOpen" class="popup-collapsible-body">
+            <div class="popup-workspace">
+            <!-- 왼쪽: 입력 폼 -->
+            <div class="popup-form-col">
+              <div class="popup-admin-grid">
+                <div class="popup-field">
+                  <div class="input-label-row">
+                    <label class="popup-label">상단 뱃지</label>
+                    <span class="edit-hint-pill">짧은 라벨</span>
+                  </div>
+                  <input
+                    v-model="popupForm.badge"
+                    type="text"
+                    class="notice-input"
+                    placeholder="예: 📢 공지사항"
+                  />
+                </div>
+                <div class="popup-field">
+                  <div class="input-label-row">
+                    <label class="popup-label">팝업 제목</label>
+                  </div>
+                  <input
+                    v-model="popupForm.title"
+                    type="text"
+                    class="notice-input"
+                    placeholder="예: 12월 제작 및 배송 안내"
+                  />
+                </div>
+              </div>
+
+              <div class="popup-field">
+                <div class="input-label-row">
+                  <label class="popup-label">팝업 본문 내용 (줄바꿈 지원)</label>
+                </div>
+                <textarea
+                  v-model="popupForm.content"
+                  rows="4"
+                  class="notice-textarea"
+                  placeholder="홈페이지 방문 고객에게 띄울 공지 내용을 입력하세요."
+                ></textarea>
+              </div>
+
+              <div class="popup-admin-grid">
+                <div class="popup-field">
+                  <div class="input-label-row">
+                    <label class="popup-label">바로가기 버튼 문구</label>
+                    <span class="edit-hint-pill">선택 · 비우면 미노출</span>
+                  </div>
+                  <input
+                    v-model="popupForm.buttonText"
+                    type="text"
+                    class="notice-input"
+                    placeholder="예: 주문하러 가기"
+                  />
+                </div>
+                <div class="popup-field">
+                  <div class="input-label-row">
+                    <label class="popup-label">이동 경로</label>
+                    <span class="edit-hint-pill">선택</span>
+                  </div>
+                  <input
+                    v-model="popupForm.buttonLink"
+                    type="text"
+                    class="notice-input"
+                    placeholder="예: /order"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- 오른쪽: 고객 화면 실시간 미리보기 -->
+            <div class="popup-preview-col">
+              <div class="preview-caption">👀 고객 화면 미리보기</div>
+              <div class="popup-mini-stage" :class="{ dimmed: !popupForm.enabled }">
+                <div class="popup-mini-card">
+                  <span class="popup-mini-x">✕</span>
+                  <div class="popup-mini-badge">{{ popupForm.badge || "📢 공지사항" }}</div>
+                  <div class="popup-mini-title">
+                    {{ popupForm.title || "먼작콩 뜨개상점 안내" }}
+                  </div>
+                  <div class="popup-mini-body">
+                    {{ popupForm.content || "공지 내용을 입력하면 여기에 미리보기가 표시됩니다." }}
+                  </div>
+                  <div
+                    v-if="popupForm.buttonText && popupForm.buttonText.trim()"
+                    class="popup-mini-cta"
+                  >
+                    {{ popupForm.buttonText }}
+                  </div>
+                  <div class="popup-mini-footer">
+                    <span>일주일 동안 보지 않기</span>
+                    <span class="mini-close-txt">닫기</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="popup-admin-actions">
+            <span class="popup-status-pill" :class="{ active: popupForm.enabled }">
+              {{ popupForm.enabled ? "✅ 현재 홈페이지에 팝업 노출 중" : "⏸️ 현재 팝업 꺼짐 (저장만 가능)" }}
+            </span>
+            <button
+              type="button"
+              class="btn-save-popup"
+              :disabled="isSavingPopup"
+              @click="handleSavePopup"
+            >
+              {{ isSavingPopup ? "저장 중..." : "💾 공지 팝업 설정 저장" }}
+            </button>
+          </div>
           </div>
         </div>
 
@@ -2246,7 +2664,7 @@ const handleLogout = () => {
                 :class="{ inactive: !gift.isActive }"
               >
                 <div class="gc-thumb">
-                  <img v-if="gift.image" :src="gift.image" :alt="gift.name" />
+                  <img v-if="gift.image" :src="gift.image" :alt="gift.name" loading="lazy" decoding="async" />
                   <span v-else>🎀</span>
                 </div>
                 <div class="gc-info">
@@ -2865,7 +3283,7 @@ const handleLogout = () => {
             <label>사은품 사진 (선택)</label>
             <div class="gc-img-upload-row">
               <div v-if="editingGiftItem.image" class="gc-img-preview">
-                <img :src="editingGiftItem.image" alt="미리보기" />
+                <img :src="editingGiftItem.image" alt="미리보기" loading="lazy" decoding="async" />
                 <button type="button" class="gc-img-clear" @click="editingGiftItem.image = ''">✕</button>
               </div>
               <label class="gc-upload-btn">
@@ -3575,6 +3993,231 @@ const handleLogout = () => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.admin-order-card.is-collapsed {
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+/* 📄 주문 목록 컨트롤 바 (페이지당 개수 & 전체 접기/펼치기) */
+.orders-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1.5px solid #ebdcd0;
+  border-radius: 14px;
+}
+
+.orders-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.orders-range-pill {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #5c4a46;
+  background: #faf5ef;
+  border: 1px solid #ebdcd0;
+  padding: 5px 10px;
+  border-radius: 999px;
+}
+
+.btn-expand-all-orders {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #ffd0df;
+  background: #fff5f8;
+  color: #d6336c;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.btn-expand-all-orders:hover {
+  background: #ffe6ee;
+}
+
+.btn-expand-all-orders .material-icons {
+  font-size: 16px;
+}
+
+.orders-pagesize-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pagesize-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #7c6b67;
+}
+
+.order-page-size-select {
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #ebdcd0;
+  background: #fdfbf7;
+  color: #2b1f1d;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  outline: none;
+}
+
+.order-page-size-select:focus {
+  border-color: #ff4d6d;
+}
+
+.btn-order-collapse {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1.5px solid #ebdcd0;
+  background: #fdfbf7;
+  color: #5c4a46;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-order-collapse:hover {
+  background: #fff0f3;
+  border-color: #ffb3c1;
+  color: #ff4d6d;
+}
+
+.btn-order-collapse .material-icons {
+  font-size: 20px;
+}
+
+.order-compact-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fdfbf7;
+  border: 1px solid #f0eae1;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.order-compact-summary:hover {
+  background: #fff6f8;
+}
+
+.compact-buyer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.compact-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+.compact-insta {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #ff4d6d;
+}
+
+.compact-items-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.compact-items {
+  font-size: 0.8rem;
+  color: #6b5a56;
+  font-weight: 600;
+}
+
+.compact-price {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #2b1f1d;
+}
+
+/* 📄 주문서 페이지네이션 */
+.orders-pagination {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.page-numbers {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.page-nav-btn,
+.page-num-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1.5px solid #ebdcd0;
+  background: #ffffff;
+  color: #4f3a41;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.page-nav-btn:hover:not(:disabled),
+.page-num-btn:hover:not(.active) {
+  border-color: #ff758f;
+  color: #ff4d6d;
+  background: #fff5f8;
+}
+
+.page-num-btn.active {
+  background: linear-gradient(135deg, #ff7096 0%, #ff4d6d 100%);
+  border-color: #ff4d6d;
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(255, 77, 109, 0.22);
+}
+
+.page-nav-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.page-ellipsis {
+  padding: 0 4px;
+  color: #8c7e7b;
+  font-weight: 700;
 }
 
 .order-top {
@@ -4981,6 +5624,7 @@ const handleLogout = () => {
   display: inline-block;
   width: 44px;
   height: 24px;
+  flex-shrink: 0;
 }
 
 .switch input {
@@ -7043,6 +7687,319 @@ input:checked + .slider:before {
   .q-chip {
     padding: 5px 8px;
     font-size: 0.74rem;
+  }
+}
+
+/* 🔔 홈페이지 공지 팝업 관리 카드 */
+.popup-admin-card {
+  margin-bottom: 20px;
+  padding: 18px 20px;
+  border-color: #ffd6e2;
+  box-shadow: 0 8px 24px rgba(255, 77, 109, 0.07);
+}
+
+.popup-admin-card.is-collapsed {
+  padding: 14px 18px;
+}
+
+.popup-admin-card.is-collapsed .popup-admin-header {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.popup-admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed #f2dfe4;
+}
+
+.popup-admin-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.popup-admin-title-wrap.clickable {
+  cursor: pointer;
+}
+
+.popup-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-popup-collapse {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #ffd0df;
+  background: #fff5f8;
+  color: #d6336c;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.btn-popup-collapse:hover {
+  background: #ffe6ee;
+}
+
+.popup-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.popup-toggle-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  background: #fdf6f8;
+  border: 1px solid #f7dce5;
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+
+.popup-toggle-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #9b888e;
+  min-width: 24px;
+  text-align: center;
+}
+
+.popup-toggle-label.on {
+  color: #ff4d6d;
+}
+
+.popup-workspace {
+  display: grid;
+  grid-template-columns: 1.35fr 0.95fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.popup-form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.popup-admin-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.popup-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.popup-label {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #4f3a41;
+}
+
+.popup-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-caption {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #8c7875;
+}
+
+.popup-mini-stage {
+  background: linear-gradient(145deg, #6e5960 0%, #4b3a40 100%);
+  border-radius: 16px;
+  padding: 18px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.2s ease;
+}
+
+.popup-mini-stage.dimmed {
+  opacity: 0.55;
+}
+
+.popup-mini-card {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(180deg, #fff8fa 0%, #ffffff 36%);
+  border: 1.5px solid #ffd8e4;
+  border-radius: 16px;
+  padding: 16px 14px 0;
+  text-align: center;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+
+.popup-mini-x {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffe8ef;
+  color: #b4476b;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.popup-mini-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffe3ec;
+  color: #d6336c;
+  font-size: 0.68rem;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+
+.popup-mini-title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #36252b;
+  margin-bottom: 8px;
+  word-break: keep-all;
+}
+
+.popup-mini-body {
+  background: #fff9fb;
+  border: 1px solid #ffe5ee;
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: #4f3a41;
+  text-align: left;
+  white-space: pre-line;
+  word-break: keep-all;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.popup-mini-cta {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ff7096 0%, #ff477e 100%);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.popup-mini-footer {
+  margin: 12px -14px 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid #f4dde4;
+  background: #fffafc;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #8a6d76;
+}
+
+.popup-mini-footer > span {
+  padding: 9px 4px;
+}
+
+.popup-mini-footer > span:first-child {
+  border-right: 1px solid #f4dde4;
+}
+
+.popup-mini-footer .mini-close-txt {
+  color: #e03e73;
+  font-weight: 800;
+}
+
+.popup-admin-actions {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed #f2dfe4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.popup-status-pill {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #7d6b71;
+  background: #f6eff2;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+.popup-status-pill.active {
+  color: #16794c;
+  background: #e7f8ef;
+}
+
+.btn-save-popup {
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #ff7096 0%, #ff477e 100%);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(255, 71, 126, 0.22);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.btn-save-popup:hover:not(:disabled) {
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+}
+
+.btn-save-popup:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .popup-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .popup-admin-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .popup-header-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .popup-admin-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

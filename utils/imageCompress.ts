@@ -1,13 +1,13 @@
 /**
  * 클라이언트 이미지 압축 유틸리티
- * 스마트폰 고화질 사진(5~15MB)을 800px 이하 / JPEG 75%로 압축하여
- * LocalStorage 용량 한도 초과(QuotaExceededError)를 방지합니다.
+ * 스마트폰 고화질 사진(5~15MB)을 640px 이하 / WebP(미지원 시 JPEG) 68%로 압축하여
+ * LocalStorage 한도 초과 및 Supabase DB Egress 트래픽을 크게 절감합니다.
  */
 export const compressImageFile = (
   file: File,
-  maxWidth = 800,
-  maxHeight = 800,
-  quality = 0.75
+  maxWidth = 640,
+  maxHeight = 640,
+  quality = 0.68
 ): Promise<string> => {
   return new Promise((resolve, reject) => {
     if (typeof window === "undefined") {
@@ -55,7 +55,10 @@ export const compressImageFile = (
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
 
-        const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
+        const webpDataUrl = canvas.toDataURL("image/webp", quality);
+        const compressedDataUrl = webpDataUrl.startsWith("data:image/webp")
+          ? webpDataUrl
+          : canvas.toDataURL("image/jpeg", quality);
         resolve(compressedDataUrl);
       };
       img.onerror = () => {

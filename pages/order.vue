@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, watch, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useKnittingStore, SHIPPING_OPTIONS, type OrderItem } from "~/stores/useKnittingStore";
 import ImageZoomModal from "~/components/ImageZoomModal.vue";
@@ -59,12 +59,14 @@ const submittedOrder = ref<OrderItem | null>(null);
 const isSubmitting = ref(false);
 
 onMounted(() => {
-  // URL 쿼리에 select가 있으면 해당 상품 1개 자동 선택 (노출 활성 상품만)
+  // URL 쿼리에 select가 있으면 해당 상품 1개 자동 선택 (노출 활성 상품 + 잠금 조건 미달 제외)
   const querySelect = route.query.select as string;
   if (querySelect) {
     const p = store.activeProducts.find((prod) => prod.id === querySelect);
     if (p) {
-      if (p.options && p.options.length > 0) {
+      if (isProductLocked(p)) {
+        notifyLockedProduct(p);
+      } else if (p.options && p.options.length > 0) {
         if (!selectedOptionQuantities.value[querySelect]) {
           selectedOptionQuantities.value[querySelect] = {};
         }
@@ -93,10 +95,15 @@ const getOptionQuantity = (productId: string, optionName: string) => {
 
 // 특정 세부 종류(옵션) 체크박스 토글
 const toggleOption = (productId: string, optionName: string) => {
+  const p = store.products.find((prod) => prod.id === productId);
+  const current = selectedOptionQuantities.value[productId]?.[optionName] || 0;
+  if (current === 0 && p && isProductLocked(p)) {
+    notifyLockedProduct(p);
+    return;
+  }
   if (!selectedOptionQuantities.value[productId]) {
     selectedOptionQuantities.value[productId] = {};
   }
-  const current = selectedOptionQuantities.value[productId][optionName] || 0;
   if (current > 0) {
     selectedOptionQuantities.value[productId][optionName] = 0;
   } else {
@@ -106,6 +113,11 @@ const toggleOption = (productId: string, optionName: string) => {
 
 // 특정 세부 종류(옵션) 수량 증가
 const increaseOptionQuantity = (productId: string, optionName: string) => {
+  const p = store.products.find((prod) => prod.id === productId);
+  if (p && isProductLocked(p)) {
+    notifyLockedProduct(p);
+    return;
+  }
   if (!selectedOptionQuantities.value[productId]) {
     selectedOptionQuantities.value[productId] = {};
   }
@@ -127,6 +139,10 @@ const decreaseOptionQuantity = (productId: string, optionName: string) => {
 // 대 상품 헤더 체크박스 클릭 시 전체 토글
 const toggleProduct = (id: string) => {
   const p = store.products.find((prod) => prod.id === id);
+  if (p && getQuantity(id) === 0 && isProductLocked(p)) {
+    notifyLockedProduct(p);
+    return;
+  }
   if (p && p.options && p.options.length > 0) {
     const totalQty = getQuantity(id);
     if (totalQty > 0) {
@@ -153,6 +169,11 @@ const toggleProduct = (id: string) => {
 };
 
 const increaseQuantity = (id: string) => {
+  const p = store.products.find((prod) => prod.id === id);
+  if (p && isProductLocked(p)) {
+    notifyLockedProduct(p);
+    return;
+  }
   const current = selectedQuantities.value[id] || 0;
   selectedQuantities.value[id] = current + 1;
 };
@@ -218,13 +239,68 @@ const totalProductPrice = computed(() => {
   return selectedItemList.value.reduce((sum, item) => sum + item.subtotal, 0);
 });
 
+// 🔒 선행 구매 조건 (다른 일반 상품 N개 이상 선택 시 잠금 해제)
+const getRequiredOtherQty = (p: { requiredOtherQty?: number; noSoloPurchase?: boolean }) => {
+  const reqOther = Number(p.requiredOtherQty) || 0;
+  if (reqOther > 0) return reqOther;
+  return p.noSoloPurchase ? 1 : 0;
+};
+
+const getOtherNormalQty = (targetProductId: string) => {
+  let sum = 0;
+  for (const item of selectedItemList.value) {
+    if (item.product.id !== targetProductId && getRequiredOtherQty(item.product) === 0) {
+      sum += item.quantity;
+    }
+  }
+  return sum;
+};
+
+const isProductLocked = (p: { id: string; requiredOtherQty?: number; noSoloPurchase?: boolean }) => {
+  const req = getRequiredOtherQty(p);
+  if (req <= 0) return false;
+  return getOtherNormalQty(p.id) < req;
+};
+
+const notifyLockedProduct = (p: { id: string; name: string; requiredOtherQty?: number; noSoloPurchase?: boolean }) => {
+  const req = getRequiredOtherQty(p);
+  const cur = getOtherNormalQty(p.id);
+  store.showToast(
+    `'${p.name}' 상품은 다른 일반 상품을 ${req}개 이상 선택 시 구매할 수 있습니다. (현재 ${cur}/${req}개)`,
+    "info"
+  );
+};
+
+// 선행 상품 수량이 줄어 조건이 깨지면 잠긴 상품 선택 자동 해제
+watch(
+  selectedItemList,
+  (list) => {
+    const seen = new Set<string>();
+    for (const item of list) {
+      const p = item.product;
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      if (isProductLocked(p)) {
+        if (p.options && p.options.length > 0) {
+          selectedOptionQuantities.value[p.id] = {};
+        } else {
+          delete selectedQuantities.value[p.id];
+        }
+        const req = getRequiredOtherQty(p);
+        store.showToast(`다른 상품 ${req}개 이상 조건이 해제되어 '${p.name}' 선택이 취소되었습니다.`, "info");
+      }
+    }
+  },
+  { flush: "post" }
+);
+
 // 🔒 단독 구매 제한 & 최소 주문 수량 조건 실시간 검증
 const purchaseConditionViolations = computed(() => {
   const violations: string[] = [];
   if (selectedItemList.value.length === 0) return violations;
 
   const totalQty = totalProductQuantity.value;
-  const hasNormalProduct = selectedItemList.value.some((i) => !i.product.noSoloPurchase);
+  const hasNormalProduct = selectedItemList.value.some((i) => !i.product.noSoloPurchase && !(Number(i.product.requiredOtherQty) > 0));
 
   const checkedIds = new Set<string>();
   for (const item of selectedItemList.value) {
@@ -232,7 +308,13 @@ const purchaseConditionViolations = computed(() => {
     if (checkedIds.has(p.id)) continue;
     checkedIds.add(p.id);
 
-    if (p.noSoloPurchase && !hasNormalProduct) {
+    const reqOther = getRequiredOtherQty(p);
+    if (reqOther > 0) {
+      const curOther = getOtherNormalQty(p.id);
+      if (curOther < reqOther) {
+        violations.push(`'${p.name}' 상품은 다른 일반 상품을 ${reqOther}개 이상 선택해야 구매 가능합니다. (현재 ${curOther}/${reqOther}개)`);
+      }
+    } else if (p.noSoloPurchase && !hasNormalProduct) {
       violations.push(`'${p.name}' 상품은 단독 구매가 불가능한 상품입니다. 다른 일반 상품을 1개 이상 함께 담아주세요!`);
     }
     if (p.minOrderQty && p.minOrderQty > 0 && totalQty < p.minOrderQty) {
@@ -545,7 +627,7 @@ const resetForNewOrder = () => {
           <h4 class="sub-heading">선택하신 뜨개옷</h4>
           <div class="items-list">
             <div v-for="item in submittedOrder.items" :key="item.productId" class="item-row">
-              <img :src="item.image" :alt="item.productName" class="item-img" />
+              <img :src="item.image" :alt="item.productName" class="item-img" loading="lazy" decoding="async" />
               <div class="item-details">
                 <span class="item-name">{{ item.productName }}</span>
                 <span class="item-qty-price">{{ item.price.toLocaleString() }}원 × {{ item.quantity }}개</span>
@@ -732,7 +814,7 @@ const resetForNewOrder = () => {
               v-for="product in store.activeProducts"
               :key="product.id"
               class="form-product-item"
-              :class="{ selected: getQuantity(product.id) > 0 }"
+              :class="{ selected: getQuantity(product.id) > 0, 'is-locked': isProductLocked(product) }"
             >
               <div class="item-check-row" @click="toggleProduct(product.id)">
                 <div class="custom-checkbox" :class="{ checked: getQuantity(product.id) > 0 }">
@@ -744,9 +826,23 @@ const resetForNewOrder = () => {
                 </span>
               </div>
 
-              <!-- 🔒 구매 제한 조건 뱃지 (단독 구매 불가 / 최소 주문 수량) -->
-              <div v-if="product.noSoloPurchase || (product.minOrderQty && product.minOrderQty > 0)" class="prod-restriction-tags">
-                <span v-if="product.noSoloPurchase" class="r-tag-pill">🔒 단독 구매 불가</span>
+              <!-- 🔒 구매 제한 조건 뱃지 (선행 상품 N개 이상 / 단독 구매 불가 / 최소 주문 수량) -->
+              <div
+                v-if="getRequiredOtherQty(product) > 0 || (product.minOrderQty && product.minOrderQty > 0)"
+                class="prod-restriction-tags"
+              >
+                <span
+                  v-if="getRequiredOtherQty(product) > 0"
+                  class="r-tag-pill"
+                  :class="isProductLocked(product) ? 'locked' : 'unlocked'"
+                >
+                  <template v-if="isProductLocked(product)">
+                    🔒 다른 상품 {{ getRequiredOtherQty(product) }}개 이상 구매 시 선택 가능 ({{ getOtherNormalQty(product.id) }}/{{ getRequiredOtherQty(product) }})
+                  </template>
+                  <template v-else>
+                    🔓 조건 달성! 선택하여 구매 가능
+                  </template>
+                </span>
                 <span v-if="product.minOrderQty && product.minOrderQty > 0" class="r-tag-pill">
                   📦 총 {{ product.minOrderQty }}개 이상 구매 가능
                 </span>
@@ -830,8 +926,9 @@ const resetForNewOrder = () => {
                   <span class="qty-val font-mono">{{ getQuantity(product.id) }}</span>
                   <button type="button" class="btn-qty" @click.stop="increaseQuantity(product.id)">+</button>
                 </div>
-                <div v-else class="qty-placeholder" @click="toggleProduct(product.id)">
-                  <span>+ 상품 담기</span>
+                <div v-else class="qty-placeholder" :class="{ locked: isProductLocked(product) }" @click="toggleProduct(product.id)">
+                  <span v-if="isProductLocked(product)">🔒 다른 상품 {{ getRequiredOtherQty(product) }}개 이상 선택 시 담기 가능</span>
+                  <span v-else>+ 상품 담기</span>
                 </div>
               </template>
 
@@ -916,7 +1013,7 @@ const resetForNewOrder = () => {
               @click="toggleGiftCard(gift.id)"
             >
               <div class="gift-thumb-box">
-                <img v-if="gift.image" :src="gift.image" :alt="gift.name" class="gift-thumb-img" />
+                <img v-if="gift.image" :src="gift.image" :alt="gift.name" class="gift-thumb-img" loading="lazy" decoding="async" />
                 <span v-else class="gift-thumb-icon">🎀</span>
               </div>
               <div class="gift-choice-info">
@@ -1128,7 +1225,7 @@ const resetForNewOrder = () => {
                 </div>
                 <div class="c-items-list">
                   <div v-for="item in selectedItemList" :key="item.product.id" class="c-item-item">
-                    <img :src="item.product.image" :alt="item.product.name" class="c-item-thumb" />
+                    <img :src="item.product.image" :alt="item.product.name" class="c-item-thumb" loading="lazy" decoding="async" />
                     <div class="c-item-details">
                       <span class="c-item-name">{{ item.product.name }}</span>
                       <span class="c-item-qty font-mono">{{ item.product.price.toLocaleString() }}원 × {{ item.quantity }}개</span>
@@ -1415,6 +1512,28 @@ const resetForNewOrder = () => {
   border-color: #ff4d6d;
   background: #fff7f8;
   box-shadow: 0 4px 12px rgba(255, 77, 109, 0.15);
+}
+
+.form-product-item.is-locked {
+  border-color: #e5e7eb;
+  background: #f9fafb;
+}
+
+.form-product-item.is-locked .prod-options-checklist-wrap {
+  opacity: 0.58;
+}
+
+.qty-placeholder.locked {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+  color: #6b7280;
+  font-size: 0.76rem;
+}
+
+.r-tag-pill.unlocked {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #15803d;
 }
 
 .item-check-row {

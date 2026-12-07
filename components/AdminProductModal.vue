@@ -36,6 +36,7 @@ const form = ref({
   isActive: true,
   noSoloPurchase: false,
   minOrderQty: 0,
+  requiredOtherQty: 0,
 });
 
 // ==========================================
@@ -98,6 +99,7 @@ watch(
         isActive: newVal.isActive !== false,
         noSoloPurchase: newVal.noSoloPurchase ?? false,
         minOrderQty: Number(newVal.minOrderQty) || 0,
+        requiredOtherQty: Number(newVal.requiredOtherQty) || 0,
       };
     } else {
       // 신규 등록 모드
@@ -114,6 +116,7 @@ watch(
         isActive: true,
         noSoloPurchase: false,
         minOrderQty: 0,
+        requiredOtherQty: 0,
       };
     }
     activePreviewIndex.value = 0;
@@ -163,7 +166,7 @@ const handleFileUpload = async (e: Event) => {
 
   for (let i = 0; i < countToProcess; i++) {
     try {
-      const compressedBase64 = await compressImageFile(files[i], 800, 800, 0.75);
+      const compressedBase64 = await compressImageFile(files[i], 640, 640, 0.68);
       imageList.value.push(compressedBase64);
     } catch (err) {
       console.error("Image compression error:", err);
@@ -276,6 +279,7 @@ const handleSave = async () => {
       isActive: Boolean(form.value.isActive),
       noSoloPurchase: Boolean(form.value.noSoloPurchase),
       minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
+      requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
     });
     emit("saved", props.product.id);
   } else {
@@ -293,6 +297,7 @@ const handleSave = async () => {
       isActive: Boolean(form.value.isActive),
       noSoloPurchase: Boolean(form.value.noSoloPurchase),
       minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
+      requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
     });
     emit("saved", created ? created.id : "");
   }
@@ -585,10 +590,36 @@ const handleSave = async () => {
               </div>
             </div>
 
-            <!-- 6. 🔒 단독 구매 제한 & 최소 주문 수량 조건 -->
+            <!-- 6. 🔒 단독 구매 제한 & 최소/선행 주문 수량 조건 -->
             <div class="form-group restriction-config-group">
               <label class="input-label">🔒 구매 조건 설정 (선택)</label>
               <div class="restriction-box">
+                <div class="min-qty-row">
+                  <span class="min-qty-lbl">🎁 다른 상품 N개 이상 구매 시 선택 가능:</span>
+                  <div class="min-qty-input-wrap">
+                    <input
+                      v-model.number="form.requiredOtherQty"
+                      type="number"
+                      min="0"
+                      class="form-input min-qty-input font-mono"
+                    />
+                    <span class="min-qty-unit">개 이상 다른 상품 담았을 때만 선택 가능 (0 = 바로 선택)</span>
+                  </div>
+                </div>
+
+                <div class="quick-min-chips">
+                  <button
+                    v-for="q in [0, 1, 2, 3, 5]"
+                    :key="`req-other-${q}`"
+                    type="button"
+                    class="q-min-chip"
+                    :class="{ active: (Number(form.requiredOtherQty) || 0) === q }"
+                    @click="form.requiredOtherQty = q"
+                  >
+                    {{ q === 0 ? '바로 선택 가능' : `${q}개 이상 구매 시` }}
+                  </button>
+                </div>
+
                 <label class="toggle-label solo-check-label">
                   <input v-model="form.noSoloPurchase" type="checkbox" class="toggle-checkbox" />
                   <span class="toggle-text">단독 구매 불가 (다른 일반 상품과 함께 주문 시에만 구매 가능)</span>

@@ -211,7 +211,7 @@ const handleFileUpload = async (e: Event) => {
   if (!file) return;
 
   try {
-    const compressedBase64 = await compressImageFile(file, 800, 800, 0.75);
+    const compressedBase64 = await compressImageFile(file, 640, 640, 0.68);
     form.value.customImage = compressedBase64;
     store.showToast("사진이 최적화되어 안전하게 첨부되었습니다! 📸");
   } catch (err) {

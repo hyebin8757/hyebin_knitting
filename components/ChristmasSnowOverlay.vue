@@ -76,7 +76,14 @@ const snowflakes: Snowflake[] = Array.from({ length: 28 }, (_, i) => {
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style paint;
   z-index: 34;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snow-layer {
+    display: none;
+  }
 }
 
 .snowflake-wrap {

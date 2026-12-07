@@ -5,6 +5,7 @@ import { useKnittingStore } from "~/stores/useKnittingStore";
 import ImageZoomModal from "~/components/ImageZoomModal.vue";
 import FlyingCharacters from "~/components/FlyingCharacters.vue";
 import ChristmasSnowOverlay from "~/components/ChristmasSnowOverlay.vue";
+import HomepageNoticeModal from "~/components/HomepageNoticeModal.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -57,6 +58,9 @@ const handleQuickLookup = () => {
   <div class="home-page">
     <!-- ❄️ 크리스마스 시즌 눈 내리는 효과 (관리자에서 ON/OFF 가능) -->
     <ChristmasSnowOverlay />
+
+    <!-- 🔔 관리자 설정 기반 홈페이지 공지 팝업 (일주일 보지 않기 지원) -->
+    <HomepageNoticeModal />
 
     <!-- 🧶 도트 3총사 (메인 홈 뷰포트 전체 비행 — 주문서 페이지에서는 미표시) -->
     <FlyingCharacters />
@@ -156,8 +160,9 @@ const handleQuickLookup = () => {
               </div>
               <p class="product-desc">{{ product.description }}</p>
 
-              <div v-if="product.noSoloPurchase || (product.minOrderQty && product.minOrderQty > 0)" class="home-restriction-tags">
-                <span v-if="product.noSoloPurchase" class="home-r-pill">🔒 단독 구매 불가</span>
+              <div v-if="product.noSoloPurchase || (product.minOrderQty && product.minOrderQty > 0) || (product.requiredOtherQty && product.requiredOtherQty > 0)" class="home-restriction-tags">
+                <span v-if="product.requiredOtherQty && product.requiredOtherQty > 0" class="home-r-pill">🔒 다른 상품 {{ product.requiredOtherQty }}개 이상 구매 시</span>
+                <span v-else-if="product.noSoloPurchase" class="home-r-pill">🔒 단독 구매 불가</span>
                 <span v-if="product.minOrderQty && product.minOrderQty > 0" class="home-r-pill">📦 {{ product.minOrderQty }}개 이상 주문 시</span>
               </div>
 
