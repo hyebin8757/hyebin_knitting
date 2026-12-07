@@ -390,6 +390,9 @@ END $$;
 ALTER TABLE public.knitting_site_notices
 ADD COLUMN IF NOT EXISTS gift_config JSONB DEFAULT '{"gifts":[],"rules":[]}'::jsonb;
 
+ALTER TABLE public.knitting_site_notices
+ADD COLUMN IF NOT EXISTS homepage_popup JSONB DEFAULT '{"enabled":false,"badge":"📢 공지사항","title":"","content":"","buttonText":"","buttonLink":"/order"}'::jsonb;
+
 ALTER TABLE public.knitting_orders
 ADD COLUMN IF NOT EXISTS selected_gifts JSONB DEFAULT '[]'::jsonb;
 

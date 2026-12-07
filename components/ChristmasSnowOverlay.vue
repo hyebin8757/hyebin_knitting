@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useKnittingStore } from "~/stores/useKnittingStore";
 
 interface Snowflake {
@@ -14,6 +14,11 @@ interface Snowflake {
 }
 
 const store = useKnittingStore();
+const isMounted = ref(false);
+
+onMounted(() => {
+  isMounted.value = true;
+});
 
 const isSnowEnabled = computed(() => store.settings.christmasSnowEnabled !== false);
 
@@ -35,7 +40,8 @@ const snowflakes: Snowflake[] = Array.from({ length: 28 }, (_, i) => {
 </script>
 
 <template>
-  <div v-if="isSnowEnabled" class="christmas-snow-layer" aria-hidden="true">
+  <Teleport to="body">
+    <div v-if="isMounted && isSnowEnabled" class="christmas-snow-layer" aria-hidden="true">
     <div
       v-for="flake in snowflakes"
       :key="flake.id"
@@ -67,23 +73,21 @@ const snowflakes: Snowflake[] = Array.from({ length: 28 }, (_, i) => {
         }"
       />
     </div>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .christmas-snow-layer {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
   pointer-events: none;
   overflow: hidden;
-  contain: layout style paint;
-  z-index: 34;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .christmas-snow-layer {
-    display: none;
-  }
+  z-index: 950;
 }
 
 .snowflake-wrap {
@@ -126,12 +130,6 @@ const snowflakes: Snowflake[] = Array.from({ length: 28 }, (_, i) => {
   }
   100% {
     transform: translate3d(0, 108vh, 0) rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .christmas-snow-layer {
-    display: none;
   }
 }
 </style>

@@ -1139,10 +1139,15 @@ export const useKnittingStore = defineStore("knittingStore", () => {
             safeSetItem("knitting_settings", settings.value);
           }
 
-          if (nData.gift_config && nData.gift_config.homepagePopup && typeof nData.gift_config.homepagePopup === "object") {
+          const rawPopup =
+            (nData.homepage_popup && typeof nData.homepage_popup === "object" ? nData.homepage_popup : null) ||
+            (nData.gift_config && nData.gift_config.homepagePopup && typeof nData.gift_config.homepagePopup === "object"
+              ? nData.gift_config.homepagePopup
+              : null);
+          if (rawPopup) {
             homepagePopup.value = {
               ...DEFAULT_HOMEPAGE_POPUP,
-              ...nData.gift_config.homepagePopup,
+              ...rawPopup,
             };
             safeSetItem("knitting_homepage_popup", homepagePopup.value);
           }
@@ -2770,19 +2775,42 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     try {
       const client = getSupabase();
       if (client) {
+        const nowIso = new Date().toISOString();
         const { error } = await client
           .from("knitting_site_notices")
-          .update({
-            gift_config: buildGiftConfigBackupPayload(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", "main_notices");
+          .upsert(
+            {
+              id: "main_notices",
+              homepage_popup: homepagePopup.value,
+              gift_config: buildGiftConfigBackupPayload(),
+              updated_at: nowIso,
+            },
+            { onConflict: "id" }
+          );
+
         if (error) {
-          console.warn("[Supabase] updateHomepagePopup notice:", error);
+          // homepage_popup 컬럼이 아직 DB에 없는 경우 gift_config JSONB로 자동 폴백
+          const { error: fallbackErr } = await client
+            .from("knitting_site_notices")
+            .upsert(
+              {
+                id: "main_notices",
+                gift_config: buildGiftConfigBackupPayload(),
+                updated_at: nowIso,
+              },
+              { onConflict: "id" }
+            );
+          if (fallbackErr) {
+            console.warn("[Supabase] updateHomepagePopup failed:", fallbackErr);
+            showToast("DB 저장에 실패했습니다. Supabase SQL 실행 여부를 확인해 주세요.", "error");
+            return false;
+          }
         }
       }
     } catch (e) {
       console.warn("Supabase updateHomepagePopup sync failed", e);
+      showToast("DB 동기화 중 오류가 발생했습니다.", "error");
+      return false;
     }
 
     showToast("홈페이지 공지 팝업 설정이 저장되었습니다! 🔔");
