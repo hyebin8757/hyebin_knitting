@@ -1159,6 +1159,11 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           safeSetItem("knitting_site_notices", siteNotices.value);
         }
 
+        const isValidImg = (img: unknown) =>
+          typeof img === "string" &&
+          img.length > 0 &&
+          img !== "(image_cached_in_cloud)";
+
         const pMeta = prodMetaRes?.data;
         const nextMetaSig = Array.isArray(pMeta)
           ? pMeta.map((r: any) => `${r.id}:${r.updated_at || ""}`).join("|")
@@ -1168,7 +1173,11 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           typeof window !== "undefined" &&
           Boolean(localStorage.getItem("knitting_products")) &&
           products.value.length > 0 &&
-          products.value.some((p) => Boolean(p.image));
+          products.value.every(
+            (p) =>
+              isValidImg(p.image) &&
+              (!Array.isArray(p.images) || p.images.every(isValidImg))
+          );
 
         let pData: any[] | null = null;
         if (!pMeta || pMeta.length === 0 || !hasLocalProductCache || !cachedMetaSig || nextMetaSig !== cachedMetaSig) {
@@ -1575,6 +1584,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch (err: any) {
+      if (key === "knitting_products") {
+        // 상품 이미지가 경량화(strip)되면 차등 동기화 시그니처를 무효화해 다음 로드 시 DB에서 원본 이미지를 받아오도록 보장
+        localStorage.removeItem("knitting_products_meta_sig");
+      }
       try {
         // 1단계: 용량 확보를 위해 임시 알림 캐시 삭제
         localStorage.removeItem("knitting_notifications");
