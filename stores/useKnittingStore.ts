@@ -245,6 +245,15 @@ export interface AdminSettings {
   accountHolder: string;
 }
 
+// 🗑️ 휴지통 보관 상품 모델 (24시간 후 자동 영구 삭제)
+export interface TrashedProductItem {
+  product: ProductItem;
+  deletedAt: number;
+  expiresAt: number;
+}
+
+const TRASH_RETENTION_MS = 24 * 60 * 60 * 1000;
+
 // 📢 사용자 페이지(홈/주문서/푸터)에 노출되는 공지 및 주문 안내 문구 모델
 export interface SiteNotices {
   noticeContent: string;     // 1. 공지사항 (제작기간, 환불불가 등)
@@ -592,6 +601,9 @@ export const useKnittingStore = defineStore("knittingStore", () => {
   const deletedProductIds = ref<string[]>(["apple_devil", "peach_sailor"]);
   // 🙈 관리자가 잠깐 숨김(비활성화) 처리한 상품 ID 목록 (DB 컬럼 미존재 시에도 gift_config JSONB 백업으로 동기화)
   const hiddenProductIds = ref<string[]>([]);
+
+  // 🗑️ 휴지통 보관 상품 목록 (1일 = 24시간 보관 후 자동 영구 삭제)
+  const trashedProducts = ref<TrashedProductItem[]>([]);
   // 🛍️ 고객(메인/주문서) 화면에 실제로 노출되는 활성 상품 목록
   const activeProducts = computed(() => products.value.filter((p) => p.isActive !== false));
   const orders = ref<OrderItem[]>([...INITIAL_ORDERS]);
@@ -781,6 +793,22 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           }
         } catch (e) {
           console.error("Failed to parse deleted product ids:", e);
+        }
+      }
+
+      // 🗑️ 휴지통 보관 상품 목록 로드 (만료된 항목은 자동 제외)
+      const storedTrash = localStorage.getItem("knitting_trashed_products");
+      if (storedTrash) {
+        try {
+          const parsed = JSON.parse(storedTrash);
+          if (Array.isArray(parsed)) {
+            const now = Date.now();
+            trashedProducts.value = parsed.filter(
+              (item: TrashedProductItem) => item && item.product && Number(item.expiresAt) > now
+            );
+          }
+        } catch (e) {
+          console.error("Failed to parse trashed products:", e);
         }
       }
 
@@ -1063,6 +1091,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     if (hasChanges) {
       saveToLocalStorage();
     }
+    purgeExpiredTrashProducts();
   };
 
   // 1분마다 주기적 자동 검사 (비활성 탭이거나 주문이 없을 때는 건너뜀)
@@ -1152,6 +1181,20 @@ export const useKnittingStore = defineStore("knittingStore", () => {
             safeSetItem("knitting_homepage_popup", homepagePopup.value);
           }
 
+          const cloudTrashMeta: Record<string, { deletedAt: number; expiresAt: number }> | null =
+            nData.gift_config && nData.gift_config.trashedProductMeta && typeof nData.gift_config.trashedProductMeta === "object"
+              ? nData.gift_config.trashedProductMeta
+              : null;
+          if (cloudTrashMeta) {
+            const now = Date.now();
+            for (const tid of Object.keys(cloudTrashMeta)) {
+              const meta = cloudTrashMeta[tid];
+              if (meta && Number(meta.expiresAt) <= now) {
+                if (!deletedProductIds.value.includes(tid)) deletedProductIds.value.push(tid);
+              }
+            }
+          }
+
           cloudRestrictions = (nData.gift_config && typeof nData.gift_config.productRestrictions === "object")
             ? nData.gift_config.productRestrictions
             : null;
@@ -1189,8 +1232,61 @@ export const useKnittingStore = defineStore("knittingStore", () => {
         }
 
         if (pData && pData.length > 0) {
-          // 🗑️ 관리자가 삭제한 상품은 Supabase DB에 남아있더라도 복원 차단
-          const activeRows = pData.filter((row: any) => !deletedProductIds.value.includes(row.id));
+          const cloudTrashMeta: Record<string, { deletedAt: number; expiresAt: number }> =
+            (nData?.gift_config?.trashedProductMeta && typeof nData.gift_config.trashedProductMeta === "object")
+              ? nData.gift_config.trashedProductMeta
+              : {};
+          const nowTs = Date.now();
+          const activeTrashIds = new Set<string>();
+          for (const [tid, meta] of Object.entries(cloudTrashMeta)) {
+            if (meta && Number(meta.expiresAt) > nowTs) {
+              activeTrashIds.add(tid);
+            }
+          }
+          for (const t of trashedProducts.value) {
+            if (t.expiresAt > nowTs) activeTrashIds.add(t.product.id);
+          }
+
+          // 🗑️ 관리자가 삭제한 상품(영구삭제 + 휴지통)은 카탈로그 노출에서 제외
+          const activeRows = pData.filter(
+            (row: any) => !deletedProductIds.value.includes(row.id) && !activeTrashIds.has(row.id)
+          );
+
+          // 휴지통 항목 최신화 (다른 기기에서 휴지통에 넣은 상품도 관리자 화면에 표시)
+          if (activeTrashIds.size > 0) {
+            const nextTrash: TrashedProductItem[] = [];
+            for (const tid of activeTrashIds) {
+              const existingTrash = trashedProducts.value.find((t) => t.product.id === tid);
+              if (existingTrash) {
+                nextTrash.push(existingTrash);
+                continue;
+              }
+              const row = pData.find((r: any) => r.id === tid);
+              const meta = cloudTrashMeta[tid];
+              if (row && meta) {
+                nextTrash.push({
+                  product: {
+                    id: row.id,
+                    name: row.name,
+                    price: row.price,
+                    image: row.image,
+                    images: row.images || [row.image],
+                    tag: row.tag || "BEST",
+                    badgeColor: row.badge_color || "#ff4d6d",
+                    description: row.description || "",
+                    details: row.details || "",
+                    options: Array.isArray(row.options) ? row.options : [],
+                    isPopular: row.is_popular ?? false,
+                    isActive: true,
+                  },
+                  deletedAt: Number(meta.deletedAt) || nowTs,
+                  expiresAt: Number(meta.expiresAt) || (nowTs + TRASH_RETENTION_MS),
+                });
+              }
+            }
+            trashedProducts.value = nextTrash;
+            safeSetItem("knitting_trashed_products", trashedProducts.value);
+          }
           products.value = activeRows.map((row: any) => {
             const defaultProd = INITIAL_PRODUCTS.find((p) => p.id === row.id);
             const hasDbOptions = Array.isArray(row.options) && row.options.length > 0;
@@ -1626,6 +1722,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     safeSetItem("knitting_buyer_gifts", buyerGifts.value);
     safeSetItem("knitting_gift_config", giftConfig.value);
     safeSetItem("knitting_homepage_popup", homepagePopup.value);
+    safeSetItem("knitting_trashed_products", trashedProducts.value);
   };
 
   let _saveStorageTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2748,12 +2845,27 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     return map;
   };
 
+  const buildTrashedProductMetaMap = () => {
+    const map: Record<string, { deletedAt: number; expiresAt: number }> = {};
+    const now = Date.now();
+    for (const item of trashedProducts.value) {
+      if (item?.product?.id && item.expiresAt > now) {
+        map[item.product.id] = {
+          deletedAt: item.deletedAt,
+          expiresAt: item.expiresAt,
+        };
+      }
+    }
+    return map;
+  };
+
   const buildGiftConfigBackupPayload = () => ({
     ...giftConfig.value,
     hiddenProductIds: hiddenProductIds.value,
     christmasSnowEnabled: settings.value.christmasSnowEnabled !== false,
     productRestrictions: buildProductRestrictionsMap(),
     homepagePopup: homepagePopup.value,
+    trashedProductMeta: buildTrashedProductMetaMap(),
   });
 
   const syncHiddenProductsBackup = async () => {
@@ -2831,8 +2943,12 @@ export const useKnittingStore = defineStore("knittingStore", () => {
   };
 
   // 🛍️ 관리자 전용: 주문서 상품(카탈로그) 추가 (최대 5장 사진 지원)
+  let _isAddingProduct = false;
   const addProduct = async (productData: Omit<ProductItem, "id">) => {
-    const id = `prod_${Date.now()}`;
+    if (_isAddingProduct) return null;
+    _isAddingProduct = true;
+    try {
+    const id = `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const rawImages = productData.images && productData.images.length > 0
       ? productData.images.slice(0, 5)
       : (productData.image ? [productData.image] : []);
@@ -2897,6 +3013,9 @@ export const useKnittingStore = defineStore("knittingStore", () => {
 
     showToast(`'${newProduct.name}' 상품이 성공적으로 등록되었습니다! 🎉`);
     return newProduct;
+    } finally {
+      _isAddingProduct = false;
+    }
   };
 
   // 🛍️ 관리자 전용: 주문서 상품(사진 최대 5장, 이름, 가격, 태그 등) 수정
@@ -3014,7 +3133,35 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     return true;
   };
 
-  // 🛍️ 관리자 전용: 주문서 상품 삭제
+  // 🛍️ 관리자 전용: 주문서 상품 삭제 -> 휴지통 24시간(1일) 보관 후 자동 영구 삭제
+  const purgeExpiredTrashProducts = async () => {
+    const now = Date.now();
+    const expired = trashedProducts.value.filter((item) => item.expiresAt <= now);
+    if (expired.length === 0) return;
+
+    const expiredIds = expired.map((item) => item.product.id);
+    trashedProducts.value = trashedProducts.value.filter((item) => item.expiresAt > now);
+    for (const eid of expiredIds) {
+      if (!deletedProductIds.value.includes(eid)) {
+        deletedProductIds.value.push(eid);
+      }
+    }
+    safeSetItem("knitting_trashed_products", trashedProducts.value);
+    safeSetItem("knitting_deleted_product_ids", deletedProductIds.value);
+
+    try {
+      const client = getSupabase();
+      if (client) {
+        for (const eid of expiredIds) {
+          await client.from("knitting_products").delete().eq("id", eid);
+        }
+        await syncHiddenProductsBackup();
+      }
+    } catch (e) {
+      console.warn("Supabase purgeExpiredTrashProducts failed", e);
+    }
+  };
+
   const deleteProduct = async (id: string) => {
     if (products.value.length <= 1) {
       showAlert("최소 1개 이상의 주문서 상품이 유지되어야 합니다.", {
@@ -3024,44 +3171,183 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       return false;
     }
     const target = products.value.find((p) => p.id === id);
-    const targetName = target ? target.name : "상품";
-    products.value = products.value.filter((p) => p.id !== id);
+    if (!target) return false;
+    const targetName = target.name || "상품";
 
-    // 🗑️ 블랙리스트에 추가하여 재실행 시 Supabase 등에서 강제 부활 완벽 차단
-    if (!deletedProductIds.value.includes(id)) {
-      deletedProductIds.value.push(id);
-      safeSetItem("knitting_deleted_product_ids", deletedProductIds.value);
-    }
+    const now = Date.now();
+    const trashedItem: TrashedProductItem = {
+      product: JSON.parse(JSON.stringify(target)),
+      deletedAt: now,
+      expiresAt: now + TRASH_RETENTION_MS,
+    };
+
+    products.value = products.value.filter((p) => p.id !== id);
+    trashedProducts.value = [
+      trashedItem,
+      ...trashedProducts.value.filter((t) => t.product.id !== id),
+    ];
+    safeSetItem("knitting_trashed_products", trashedProducts.value);
+    if (typeof window !== "undefined") localStorage.removeItem("knitting_products_meta_sig");
     saveToLocalStorage();
 
-    // 🌐 Supabase 비동기 동기화
+    // 🌐 Supabase: 고객 노출만 즉시 차단(is_active: false)하고 24시간 동안 휴지통 메타 보관
+    try {
+      const client = getSupabase();
+      if (client) {
+        await client
+          .from("knitting_products")
+          .update({ is_active: false, updated_at: new Date().toISOString() })
+          .eq("id", id);
+        await syncHiddenProductsBackup();
+      }
+    } catch (e) {
+      console.warn("Supabase move product to trash failed", e);
+    }
+
+    showToast(`'${targetName}' 상품이 휴지통으로 이동되었습니다. (24시간 후 영구 삭제)`);
+    return true;
+  };
+
+  // ♻️ 휴지통 상품 복원
+  const restoreTrashedProduct = async (id: string) => {
+    const idx = trashedProducts.value.findIndex((t) => t.product.id === id);
+    if (idx === -1) return false;
+
+    const restored = { ...trashedProducts.value[idx].product, isActive: true };
+    trashedProducts.value = trashedProducts.value.filter((t) => t.product.id !== id);
+    deletedProductIds.value = deletedProductIds.value.filter((did) => did !== id);
+    if (!products.value.some((p) => p.id === id)) {
+      products.value.unshift(restored);
+    }
+    hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
+
+    safeSetItem("knitting_trashed_products", trashedProducts.value);
+    safeSetItem("knitting_deleted_product_ids", deletedProductIds.value);
+    if (typeof window !== "undefined") localStorage.removeItem("knitting_products_meta_sig");
+    saveToLocalStorage();
+
+    try {
+      const client = getSupabase();
+      if (client) {
+        await client
+          .from("knitting_products")
+          .update({ is_active: true, updated_at: new Date().toISOString() })
+          .eq("id", id);
+        await syncHiddenProductsBackup();
+      }
+    } catch (e) {
+      console.warn("Supabase restoreTrashedProduct failed", e);
+    }
+
+    showToast(`'${restored.name}' 상품이 휴지통에서 복원되었습니다! ✨`);
+    return true;
+  };
+
+  // 🗑️ 휴지통 상품 즉시 영구 삭제
+  const permanentlyDeleteTrashedProduct = async (id: string) => {
+    const target = trashedProducts.value.find((t) => t.product.id === id);
+    const targetName = target?.product?.name || "상품";
+
+    trashedProducts.value = trashedProducts.value.filter((t) => t.product.id !== id);
+    if (!deletedProductIds.value.includes(id)) {
+      deletedProductIds.value.push(id);
+    }
+    safeSetItem("knitting_trashed_products", trashedProducts.value);
+    safeSetItem("knitting_deleted_product_ids", deletedProductIds.value);
+    if (typeof window !== "undefined") localStorage.removeItem("knitting_products_meta_sig");
+
     try {
       const client = getSupabase();
       if (client) {
         const { error } = await client.from("knitting_products").delete().eq("id", id);
-        if (error) console.error("Supabase deleteProduct sync error:", error);
+        if (error) console.error("Supabase permanentlyDeleteTrashedProduct error:", error);
+        await syncHiddenProductsBackup();
       }
     } catch (e) {
-      console.warn("Supabase deleteProduct background sync failed", e);
+      console.warn("Supabase permanentlyDeleteTrashedProduct failed", e);
     }
 
-    showToast(`'${targetName}' 상품이 삭제되었습니다.`);
+    showToast(`'${targetName}' 상품이 영구 삭제되었습니다.`);
     return true;
   };
 
-  // 🛍️ 관리자 전용: 기본 상품으로 복구
-  const resetProductsToDefault = () => {
+  // 🛍️ 관리자 전용: 운영 DB(Supabase)에서 상품 목록 강제 복원/새로고침
+  const forceRefreshProductsFromSupabase = async (): Promise<boolean> => {
     deletedProductIds.value = [];
-    hiddenProductIds.value = [];
     safeSetItem("knitting_deleted_product_ids", []);
-    safeSetItem("knitting_hidden_product_ids", []);
-    products.value = JSON.parse(JSON.stringify(INITIAL_PRODUCTS)).map((p: ProductItem) => ({
-      ...p,
-      isActive: true,
-    }));
-    saveToLocalStorage();
-    syncHiddenProductsBackup();
-    showToast("초기 기본 상품 목록으로 복원되었습니다.");
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("knitting_products_meta_sig");
+    }
+
+    try {
+      const client = getSupabase();
+      if (!client) {
+        showToast("Supabase 연결을 확인할 수 없습니다.", "error");
+        return false;
+      }
+
+      const { data: pData, error } = await client
+        .from("knitting_products")
+        .select("*")
+        .order("order_num", { ascending: true });
+
+      if (error || !pData || pData.length === 0) {
+        console.warn("[Supabase] forceRefreshProductsFromSupabase failed:", error);
+        showToast("운영 DB에서 상품 목록을 불러오지 못했습니다.", "error");
+        return false;
+      }
+
+      products.value = pData.map((row: any) => {
+        const defaultProd = INITIAL_PRODUCTS.find((p) => p.id === row.id);
+        const hasDbOptions = Array.isArray(row.options) && row.options.length > 0;
+        const options = hasDbOptions
+          ? row.options
+          : (defaultProd?.options ? [...defaultProd.options] : []);
+        const details = row.details || defaultProd?.details || "";
+        const resolvedActive =
+          row.is_active !== undefined && row.is_active !== null
+            ? Boolean(row.is_active)
+            : !hiddenProductIds.value.includes(row.id);
+
+        return {
+          id: row.id,
+          name: row.name,
+          price: row.price,
+          image: row.image,
+          images: row.images || [row.image],
+          tag: row.tag || "BEST",
+          badgeColor: row.badge_color || "#ff4d6d",
+          description: row.description || "",
+          details,
+          options,
+          isPopular: row.is_popular ?? false,
+          isActive: resolvedActive,
+          noSoloPurchase: Boolean(row.no_solo_purchase),
+          minOrderQty: Number(row.min_order_qty) || 0,
+          requiredOtherQty: Number(row.required_other_qty) || 0,
+        };
+      });
+
+      hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
+      safeSetItem("knitting_products", products.value);
+      safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
+      const nextMetaSig = pData.map((r: any) => `${r.id}:${r.updated_at || ""}`).join("|");
+      if (typeof window !== "undefined" && nextMetaSig) {
+        localStorage.setItem("knitting_products_meta_sig", nextMetaSig);
+      }
+
+      showToast(`운영 DB에서 상품 ${products.value.length}개를 복원했습니다! ✨`);
+      return true;
+    } catch (e) {
+      console.warn("forceRefreshProductsFromSupabase error", e);
+      showToast("상품 복원 중 오류가 발생했습니다.", "error");
+      return false;
+    }
+  };
+
+  // 🛍️ 관리자 전용: 기본 상품으로 복구 (이제 운영 DB 기준 복원으로 동작)
+  const resetProductsToDefault = () => {
+    return forceRefreshProductsFromSupabase();
   };
 
   // 📢 관리자 전용: 공지사항, 배송안내, 세탁주의, 공방소개/인스타 등 수정 (2~5번 이미지)
@@ -3440,6 +3726,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     activeProducts,
     deletedProductIds,
     hiddenProductIds,
+    trashedProducts,
     orders,
     refunds,
     inquiries,
@@ -3502,6 +3789,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     updateProduct,
     toggleProductActive,
     deleteProduct,
+    restoreTrashedProduct,
+    permanentlyDeleteTrashedProduct,
+    purgeExpiredTrashProducts,
+    forceRefreshProductsFromSupabase,
     resetProductsToDefault,
     updateSiteNotices,
     resetSiteNoticesToDefault,

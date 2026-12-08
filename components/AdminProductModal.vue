@@ -244,8 +244,12 @@ const closeModal = () => {
   emit("update:modelValue", false);
 };
 
-// 저장 처리
+// 저장 처리 (중복 클릭 방지)
+const isSaving = ref(false);
+
 const handleSave = async () => {
+  if (isSaving.value) return;
+
   if (!form.value.name.trim()) {
     store.showAlert("상품명을 입력해주세요.", { type: "warning", title: "필수 입력 누락" });
     return;
@@ -261,48 +265,53 @@ const handleSave = async () => {
     return;
   }
 
-  const mainImage = imageList.value[0];
-  const finalImages = imageList.value.slice(0, 5);
+  isSaving.value = true;
+  try {
+    const mainImage = imageList.value[0];
+    const finalImages = imageList.value.slice(0, 5);
 
-  if (isEditMode.value && props.product) {
-    await store.updateProduct(props.product.id, {
-      name: form.value.name.trim(),
-      price: Number(form.value.price),
-      image: mainImage,
-      images: finalImages,
-      tag: form.value.tag.trim() || "BEST",
-      badgeColor: form.value.badgeColor,
-      description: form.value.description.trim(),
-      details: form.value.details.trim(),
-      options: form.value.options.map((o) => o.trim()).filter(Boolean),
-      isPopular: form.value.isPopular,
-      isActive: Boolean(form.value.isActive),
-      noSoloPurchase: Boolean(form.value.noSoloPurchase),
-      minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
-      requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
-    });
-    emit("saved", props.product.id);
-  } else {
-    const created = await store.addProduct({
-      name: form.value.name.trim(),
-      price: Number(form.value.price),
-      image: mainImage,
-      images: finalImages,
-      tag: form.value.tag.trim() || "NEW",
-      badgeColor: form.value.badgeColor,
-      description: form.value.description.trim() || "정성껏 한 땀 한 땀 제작하는 핸드메이드 맞춤 뜨개옷",
-      details: form.value.details.trim(),
-      options: form.value.options.map((o) => o.trim()).filter(Boolean),
-      isPopular: form.value.isPopular,
-      isActive: Boolean(form.value.isActive),
-      noSoloPurchase: Boolean(form.value.noSoloPurchase),
-      minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
-      requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
-    });
-    emit("saved", created ? created.id : "");
+    if (isEditMode.value && props.product) {
+      await store.updateProduct(props.product.id, {
+        name: form.value.name.trim(),
+        price: Number(form.value.price),
+        image: mainImage,
+        images: finalImages,
+        tag: form.value.tag.trim() || "BEST",
+        badgeColor: form.value.badgeColor,
+        description: form.value.description.trim(),
+        details: form.value.details.trim(),
+        options: form.value.options.map((o) => o.trim()).filter(Boolean),
+        isPopular: form.value.isPopular,
+        isActive: Boolean(form.value.isActive),
+        noSoloPurchase: Boolean(form.value.noSoloPurchase),
+        minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
+        requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
+      });
+      emit("saved", props.product.id);
+    } else {
+      const created = await store.addProduct({
+        name: form.value.name.trim(),
+        price: Number(form.value.price),
+        image: mainImage,
+        images: finalImages,
+        tag: form.value.tag.trim() || "NEW",
+        badgeColor: form.value.badgeColor,
+        description: form.value.description.trim() || "정성껏 한 땀 한 땀 제작하는 핸드메이드 맞춤 뜨개옷",
+        details: form.value.details.trim(),
+        options: form.value.options.map((o) => o.trim()).filter(Boolean),
+        isPopular: form.value.isPopular,
+        isActive: Boolean(form.value.isActive),
+        noSoloPurchase: Boolean(form.value.noSoloPurchase),
+        minOrderQty: Math.max(0, Number(form.value.minOrderQty) || 0),
+        requiredOtherQty: Math.max(0, Number(form.value.requiredOtherQty) || 0),
+      });
+      emit("saved", created ? created.id : "");
+    }
+
+    closeModal();
+  } finally {
+    isSaving.value = false;
   }
-
-  closeModal();
 };
 </script>
 
@@ -671,10 +680,10 @@ const handleSave = async () => {
 
         <!-- 모달 푸터 버튼 바 -->
         <div class="modal-footer">
-          <button type="button" class="btn-cancel" @click="closeModal">취소</button>
-          <button type="button" class="btn-save" @click="handleSave">
+          <button type="button" class="btn-cancel" :disabled="isSaving" @click="closeModal">취소</button>
+          <button type="button" class="btn-save" :disabled="isSaving" @click="handleSave">
             <i class="material-icons">check_circle</i>
-            <span>{{ isEditMode ? '수정 내용 저장' : '새 상품 등록 완료' }}</span>
+            <span>{{ isSaving ? '저장 중...' : (isEditMode ? '수정 내용 저장' : '새 상품 등록 완료') }}</span>
           </button>
         </div>
       </div>

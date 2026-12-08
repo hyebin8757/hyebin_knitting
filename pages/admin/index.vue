@@ -51,12 +51,63 @@ const handleToggleProductActive = async (productId: string) => {
   await store.toggleProductActive(productId);
 };
 
-const handleDeleteProduct = async (productId: string) => {
-  await store.deleteProduct(productId);
+const handleDeleteProduct = (productId: string) => {
+  const target = store.products.find((p) => p.id === productId);
+  const name = target?.name || "해당";
+  store.showConfirm(
+    `'${name}' 상품을 휴지통으로 이동하시겠습니까?\n휴지통에 24시간(1일) 동안 보관된 후 자동으로 영구 삭제됩니다.`,
+    {
+      title: "상품 휴지통 이동",
+      type: "warning",
+      confirmText: "휴지통으로 이동",
+      onConfirm: async () => {
+        await store.deleteProduct(productId);
+      },
+    }
+  );
+};
+
+const isProductTrashOpen = ref(false);
+
+const formatTrashRemaining = (expiresAt: number): string => {
+  const diff = Math.max(0, expiresAt - Date.now());
+  if (diff <= 0) return "만료됨 (곧 삭제)";
+  const hours = Math.floor(diff / (1000 * 60 * 60));
+  const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+  if (hours > 0) return `${hours}시간 ${mins}분 후 영구 삭제`;
+  return `${Math.max(1, mins)}분 후 영구 삭제`;
+};
+
+const handleRestoreTrashedProduct = async (productId: string) => {
+  await store.restoreTrashedProduct(productId);
+};
+
+const handlePermanentDeleteTrashedProduct = (productId: string, name: string) => {
+  store.showConfirm(
+    `'${name}' 상품을 휴지통에서 즉시 영구 삭제하시겠습니까?\n영구 삭제 후에는 복구할 수 없습니다.`,
+    {
+      title: "상품 즉시 영구 삭제",
+      type: "error",
+      confirmText: "영구 삭제",
+      onConfirm: async () => {
+        await store.permanentlyDeleteTrashedProduct(productId);
+      },
+    }
+  );
 };
 
 const handleResetProducts = () => {
-  store.resetProductsToDefault();
+  store.showConfirm(
+    "운영 DB(Supabase)에 저장된 최신 상품 목록을 다시 불러와 복원할까요?",
+    {
+      title: "운영 DB 상품 복원",
+      type: "info",
+      confirmText: "불러오기",
+      onConfirm: async () => {
+        await store.forceRefreshProductsFromSupabase();
+      },
+    }
+  );
 };
 
 // 탭: 'orders' | 'products' | 'notices' | 'refunds' | 'inquiries' | 'reviews' | 'buyers' | 'settings' (스토어와 양방향 연동)
@@ -1963,13 +2014,23 @@ const handleLogout = () => {
 
           <div class="panel-header-actions">
             <button
+              v-if="store.trashedProducts.length > 0"
+              type="button"
+              class="btn-trash-toggle"
+              @click="isProductTrashOpen = !isProductTrashOpen"
+              title="삭제 후 24시간 보관되는 휴지통 열기/닫기"
+            >
+              <i class="material-icons">delete_sweep</i>
+              <span>휴지통 ({{ store.trashedProducts.length }})</span>
+            </button>
+            <button
               type="button"
               class="btn-reset-prods"
               @click="handleResetProducts"
-              title="초기 기본 9개 상품으로 복구"
+              title="운영 DB(Supabase)에 저장된 상품 목록 다시 불러오기"
             >
               <i class="material-icons">restart_alt</i>
-              <span>기본 상품 복원</span>
+              <span>DB 상품 복원</span>
             </button>
             <button
               type="button"
@@ -1980,6 +2041,51 @@ const handleLogout = () => {
               <i class="material-icons">add</i>
               <span>새 상품 등록</span>
             </button>
+          </div>
+        </div>
+
+        <!-- 🗑️ 삭제된 상품 휴지통 (24시간 보관 후 자동 영구 삭제) -->
+        <div v-if="store.trashedProducts.length > 0 && isProductTrashOpen" class="product-trash-panel">
+          <div class="trash-panel-head">
+            <div class="trash-panel-title">
+              <span>🗑️ 상품 휴지통 ({{ store.trashedProducts.length }}개)</span>
+              <span class="trash-panel-sub">삭제 후 24시간(1일) 동안 보관되며, 시간이 지나면 자동으로 영구 삭제됩니다.</span>
+            </div>
+            <button type="button" class="btn-trash-close" @click="isProductTrashOpen = false">닫기</button>
+          </div>
+          <div class="trash-list">
+            <div v-for="item in store.trashedProducts" :key="item.product.id" class="trash-item-card">
+              <img
+                :src="item.product.image"
+                :alt="item.product.name"
+                class="trash-item-thumb"
+                loading="lazy"
+                decoding="async"
+              />
+              <div class="trash-item-info">
+                <div class="trash-item-name">{{ item.product.name }}</div>
+                <div class="trash-item-meta">
+                  <span class="font-mono">{{ (item.product.price || 0).toLocaleString() }}원</span>
+                  <span class="trash-ttl">⏳ {{ formatTrashRemaining(item.expiresAt) }}</span>
+                </div>
+              </div>
+              <div class="trash-item-actions">
+                <button
+                  type="button"
+                  class="btn-trash-restore"
+                  @click="handleRestoreTrashedProduct(item.product.id)"
+                >
+                  복원
+                </button>
+                <button
+                  type="button"
+                  class="btn-trash-perm-del"
+                  @click="handlePermanentDeleteTrashedProduct(item.product.id, item.product.name)"
+                >
+                  영구 삭제
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -8001,5 +8107,148 @@ input:checked + .slider:before {
   .popup-admin-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* 🗑️ 상품 휴지통 패널 */
+.btn-trash-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1.5px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-trash-toggle .material-icons {
+  font-size: 17px;
+}
+
+.product-trash-panel {
+  background: #fff8f9;
+  border: 1.5px solid #fecdd3;
+  border-radius: 18px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.trash-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.trash-panel-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #9f1239;
+}
+
+.trash-panel-sub {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #881337;
+}
+
+.btn-trash-close {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #fecdd3;
+  background: #ffffff;
+  color: #9f1239;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trash-item-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #ffe4e6;
+}
+
+.trash-item-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.trash-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.trash-item-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #2b1f1d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trash-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: #7c6b67;
+}
+
+.trash-ttl {
+  color: #e11d48;
+  font-weight: 700;
+}
+
+.trash-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-trash-restore {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #bbf7d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-trash-perm-del {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
 }
 </style>
