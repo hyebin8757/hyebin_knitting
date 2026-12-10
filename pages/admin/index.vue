@@ -451,8 +451,33 @@ const addGiftRuleRow = () => {
   giftRulesList.value.push({
     id: `rule-${Date.now()}`,
     minQty: maxMin > 0 ? maxMin + 2 : 3,
+    minAmount: 0,
     giftCount: 1,
+    shippingDiscount: 0,
+    choiceMode: "and",
   });
+};
+
+const applyRecommendedGiftRules = async () => {
+  giftRulesList.value = [
+    {
+      id: "rule-3",
+      minQty: 3,
+      minAmount: 30000,
+      giftCount: 1,
+      shippingDiscount: 2000,
+      choiceMode: "or",
+    },
+    {
+      id: "rule-5",
+      minQty: 5,
+      minAmount: 50000,
+      giftCount: 1,
+      shippingDiscount: 4000,
+      choiceMode: "and",
+    },
+  ];
+  await store.updateGiftConfig({ gifts: giftCatalogList.value, rules: giftRulesList.value });
 };
 
 const removeGiftRuleRow = (idx: number) => {
@@ -461,8 +486,10 @@ const removeGiftRuleRow = (idx: number) => {
 
 const saveGiftRules = async () => {
   for (const r of giftRulesList.value) {
-    if (!r.minQty || r.minQty < 1 || !r.giftCount || r.giftCount < 1) {
-      store.showAlert("구매 수량과 증정 개수는 모두 1개 이상이어야 합니다.", { type: "warning", title: "조건 확인" });
+    const hasCond = (Number(r.minQty) || 0) >= 1 || (Number(r.minAmount) || 0) >= 1000;
+    const hasBenefit = (Number(r.giftCount) || 0) >= 1 || (Number(r.shippingDiscount) || 0) >= 100;
+    if (!hasCond || !hasBenefit) {
+      store.showAlert("구매 조건(수량 또는 금액)과 혜택(사은품 또는 배송비 할인)을 올바르게 입력해 주세요.", { type: "warning", title: "조건 확인" });
       return;
     }
   }
@@ -2802,26 +2829,45 @@ const handleLogout = () => {
           <div class="gift-config-card">
             <div class="gc-head">
               <div>
-                <h3 class="gc-title">📏 수량별 사은품 개수 조건</h3>
-                <p class="gc-sub">예: 3개 이상 구매 시 1개, 5개 이상 구매 시 3개 선택</p>
+                <h3 class="gc-title">📏 금액·수량별 혜택 조건</h3>
+                <p class="gc-sub">예: 3만원(또는 3개) 이상: 배송비 2,000원 할인 OR 사은품 1개 / 5만원(또는 5개) 이상: 4,000원 할인 + 사은품 1개</p>
               </div>
-              <button type="button" class="btn-gc-add rule" @click="addGiftRuleRow">
-                <i class="material-icons">add</i>
-                <span>조건 추가</span>
-              </button>
+              <div class="gc-header-actions">
+                <button
+                  type="button"
+                  class="btn-gc-preset"
+                  @click="applyRecommendedGiftRules"
+                  title="3만원(또는 3개) 택1 / 5만원(또는 5개) 모두 지급 조합 적용"
+                >
+                  <span>✨ 추천 조합 적용</span>
+                </button>
+                <button type="button" class="btn-gc-add rule" @click="addGiftRuleRow">
+                  <i class="material-icons">add</i>
+                  <span>조건 추가</span>
+                </button>
+              </div>
             </div>
 
             <div v-if="giftRulesList.length === 0" class="gc-empty">
-              설정된 조건이 없습니다. '+ 조건 추가'를 눌러 구매 수량 조건을 만들어보세요!
+              설정된 조건이 없습니다. '+ 조건 추가'를 눌러 구매 수량/금액 조건을 만들어보세요!
             </div>
 
             <div v-else class="gc-rules-list">
               <div v-for="(rule, idx) in giftRulesList" :key="rule.id" class="gc-rule-row">
                 <div class="rule-input-group">
-                  <input v-model.number="rule.minQty" type="number" min="1" class="rule-num-input font-mono" />
-                  <span class="rule-txt">개 이상 구매 시 ➔ 사은품</span>
-                  <input v-model.number="rule.giftCount" type="number" min="1" class="rule-num-input font-mono" />
-                  <span class="rule-txt">개 선택</span>
+                  <input v-model.number="rule.minAmount" type="number" min="0" step="1000" class="rule-amt-input font-mono" placeholder="30000" />
+                  <span class="rule-txt">원(또는</span>
+                  <input v-model.number="rule.minQty" type="number" min="0" class="rule-num-input font-mono" />
+                  <span class="rule-txt">개) 이상 ➔ 배송비</span>
+                  <input v-model.number="rule.shippingDiscount" type="number" min="0" step="500" class="rule-amt-input font-mono" placeholder="2000" />
+                  <span class="rule-txt">원 할인</span>
+                  <select v-model="rule.choiceMode" class="rule-select-mode">
+                    <option value="or">OR (택1)</option>
+                    <option value="and">+ (모두)</option>
+                  </select>
+                  <span class="rule-txt">사은품</span>
+                  <input v-model.number="rule.giftCount" type="number" min="0" class="rule-num-input font-mono" />
+                  <span class="rule-txt">개</span>
                 </div>
                 <button type="button" class="btn-rule-del" @click="removeGiftRuleRow(idx)" title="조건 삭제">
                   <i class="material-icons">delete_outline</i>
@@ -8250,5 +8296,44 @@ input:checked + .slider:before {
   font-size: 0.76rem;
   font-weight: 800;
   cursor: pointer;
+}
+
+.gc-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-gc-preset {
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1.5px solid #ffd6e2;
+  background: #fff5f8;
+  color: #d6336c;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.rule-amt-input {
+  width: 68px;
+  padding: 5px 6px;
+  border: 1.5px solid #e2d5c8;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-align: right;
+  background: #ffffff;
+}
+
+.rule-select-mode {
+  padding: 5px 6px;
+  border: 1.5px solid #e2d5c8;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  background: #fff8fa;
+  color: #be123c;
 }
 </style>

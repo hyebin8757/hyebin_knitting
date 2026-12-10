@@ -337,23 +337,73 @@ const activeGifts = computed(() => {
 
 const sortedGiftRules = computed(() => {
   return [...(store.giftConfig?.rules || [])]
-    .filter((r) => r.minQty > 0 && r.giftCount > 0)
-    .sort((a, b) => a.minQty - b.minQty);
+    .filter((r) => (r.minQty > 0 || (r.minAmount || 0) > 0) && (r.giftCount > 0 || (r.shippingDiscount || 0) > 0))
+    .sort((a, b) => (a.minAmount || a.minQty * 10000) - (b.minAmount || b.minQty * 10000));
 });
 
+const isRuleAchieved = (rule: { minQty: number; minAmount?: number }) => {
+  const qtyOk = rule.minQty > 0 && totalProductQuantity.value >= rule.minQty;
+  const amtOk = (rule.minAmount || 0) > 0 && totalProductPrice.value >= (rule.minAmount || 0);
+  return qtyOk || amtOk;
+};
+
 const activeGiftRule = computed(() => {
-  const matched = sortedGiftRules.value.filter((r) => totalProductQuantity.value >= r.minQty);
+  const matched = sortedGiftRules.value.filter((r) => isRuleAchieved(r));
   return matched.length > 0 ? matched[matched.length - 1] : null;
 });
 
 const nextGiftRule = computed(() => {
-  return sortedGiftRules.value.find((r) => r.minQty > totalProductQuantity.value) || null;
+  return sortedGiftRules.value.find((r) => !isRuleAchieved(r)) || null;
+});
+
+// 🎁 3만 원(또는 3개) 구간처럼 택1(OR)인 경우 고객 선택: "shipping" (배송비 할인) vs "gift" (사은품)
+const selectedTierChoice = ref<"shipping" | "gift">("shipping");
+
+const isOrChoiceTier = computed(() => {
+  const r = activeGiftRule.value;
+  if (!r) return false;
+  return r.choiceMode === "or" && (r.shippingDiscount || 0) > 0 && r.giftCount > 0 && activeGifts.value.length > 0;
+});
+
+const isShippingBenefitActive = computed(() => {
+  const r = activeGiftRule.value;
+  if (!r || !(r.shippingDiscount && r.shippingDiscount > 0)) return false;
+  if (isOrChoiceTier.value) return selectedTierChoice.value === "shipping";
+  return true;
 });
 
 const allowedGiftCount = computed(() => {
   if (activeGifts.value.length === 0) return 0;
-  return activeGiftRule.value ? activeGiftRule.value.giftCount : 0;
+  const r = activeGiftRule.value;
+  if (!r) return 0;
+  if (isOrChoiceTier.value && selectedTierChoice.value !== "gift") return 0;
+  return r.giftCount;
 });
+
+const formatRuleConditionLabel = (rule: { minQty: number; minAmount?: number }) => {
+  const amt = Number(rule.minAmount) || 0;
+  const qty = Number(rule.minQty) || 0;
+  if (amt > 0 && qty > 0) {
+    return `${(amt / 10000).toLocaleString()}만 원(또는 ${qty}개) 이상`;
+  }
+  if (amt > 0) return `${amt.toLocaleString()}원 이상`;
+  return `${qty}개 이상`;
+};
+
+const formatRuleBenefitLabel = (rule: { giftCount: number; shippingDiscount?: number; choiceMode?: "or" | "and" }) => {
+  const disc = Number(rule.shippingDiscount) || 0;
+  const gift = Number(rule.giftCount) || 0;
+  if (disc > 0 && gift > 0) {
+    const shipTxt = disc >= 4000
+      ? `일반택배 무료배송(${disc.toLocaleString()}원 지원)`
+      : `반값택배 무료(일반택배 ${disc.toLocaleString()}원 할인)`;
+    return rule.choiceMode === "or"
+      ? `${shipTxt} OR 사은품 ${gift}개 택1`
+      : `${shipTxt} + 사은품 ${gift}개`;
+  }
+  if (disc > 0) return `배송비 ${disc.toLocaleString()}원 할인`;
+  return `사은품 ${gift}개`;
+};
 
 const selectedGiftQuantities = ref<Record<string, number>>({});
 
@@ -421,15 +471,26 @@ watch(allowedGiftCount, (newMax) => {
   }
 });
 
-// 배송비
+// 배송비 및 혜택 할인 계산
 const currentShipping = computed(() => {
   return store.shippingOptions.find((s) => s.id === form.value.shippingId) || store.shippingOptions[0] || SHIPPING_OPTIONS[0];
+});
+
+const appliedShippingDiscount = computed(() => {
+  if (selectedItemList.value.length === 0) return 0;
+  if (!isShippingBenefitActive.value || !activeGiftRule.value) return 0;
+  const maxDisc = Number(activeGiftRule.value.shippingDiscount) || 0;
+  return Math.min(currentShipping.value.cost, Math.max(0, maxDisc));
+});
+
+const discountedShippingCost = computed(() => {
+  return Math.max(0, currentShipping.value.cost - appliedShippingDiscount.value);
 });
 
 // 최종 결제 금액
 const finalTotal = computed(() => {
   if (selectedItemList.value.length === 0) return 0;
-  return totalProductPrice.value + currentShipping.value.cost;
+  return totalProductPrice.value + discountedShippingCost.value;
 });
 
 // 계좌번호 복사
@@ -505,6 +566,7 @@ const confirmAndSubmitOrder = async () => {
       shippingId: form.value.shippingId,
       items,
       selectedGifts: selectedGiftsList.value,
+      shippingDiscount: appliedShippingDiscount.value,
       depositorName: form.value.depositorName.trim() || form.value.buyerName.trim(),
       memo: form.value.memo.trim(),
     });
@@ -976,18 +1038,29 @@ const resetForNewOrder = () => {
             <div class="gift-header-top">
               <div class="gift-title-wrap">
                 <span class="gift-emoji">🎁</span>
-                <span class="gift-main-label">구매 수량별 사은품 고르기</span>
+                <span class="gift-main-label">구매 금액 · 수량별 혜택 고르기</span>
               </div>
               <span v-if="allowedGiftCount > 0" class="gift-slots-badge font-mono" :class="{ complete: remainingGiftSlots === 0 }">
                 {{ remainingGiftSlots === 0 ? '✅ 선택 완료' : `${remainingGiftSlots}개 더 선택` }}
               </span>
+              <span v-else-if="isShippingBenefitActive && appliedShippingDiscount > 0" class="gift-slots-badge complete font-mono">
+                ✅ 배송비 -{{ appliedShippingDiscount.toLocaleString() }}원 적용
+              </span>
             </div>
 
-            <div v-if="allowedGiftCount === 0 && nextGiftRule" class="gift-status-msg locked">
-              💡 <strong>{{ nextGiftRule.minQty - totalProductQuantity }}개</strong>만 더 담으시면 사은품 {{ nextGiftRule.giftCount }}개를 고를 수 있어요!
+            <div v-if="!activeGiftRule && nextGiftRule" class="gift-status-msg locked">
+              💡 <strong>{{ formatRuleConditionLabel(nextGiftRule) }}</strong> 구매 시 <strong>{{ formatRuleBenefitLabel(nextGiftRule) }}</strong> 혜택을 드려요!
             </div>
-            <div v-else-if="allowedGiftCount > 0" class="gift-status-msg unlocked">
-              🎉 <strong>{{ activeGiftRule?.minQty }}개 이상</strong> 혜택! 사은품 <strong>{{ allowedGiftCount }}개</strong>를 골라주세요 ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }})
+            <div v-else-if="activeGiftRule" class="gift-status-msg unlocked">
+              <template v-if="isOrChoiceTier">
+                🎉 <strong>{{ formatRuleConditionLabel(activeGiftRule) }}</strong> 혜택! 아래 2가지 혜택 중 <strong>원하시는 1가지</strong>를 선택해 주세요.
+              </template>
+              <template v-else-if="isShippingBenefitActive && allowedGiftCount > 0">
+                🎉 <strong>{{ formatRuleConditionLabel(activeGiftRule) }}</strong> 혜택! <strong>배송비 {{ (activeGiftRule.shippingDiscount || 0).toLocaleString() }}원 지원</strong> + <strong>사은품 {{ allowedGiftCount }}개</strong>를 모두 드려요! ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }})
+              </template>
+              <template v-else-if="allowedGiftCount > 0">
+                🎉 <strong>{{ formatRuleConditionLabel(activeGiftRule) }}</strong> 혜택! 사은품 <strong>{{ allowedGiftCount }}개</strong>를 골라주세요 ({{ totalSelectedGiftsCount }}/{{ allowedGiftCount }})
+              </template>
             </div>
           </div>
 
@@ -997,10 +1070,34 @@ const resetForNewOrder = () => {
               v-for="rule in sortedGiftRules"
               :key="rule.id"
               class="gift-rule-pill"
-              :class="{ achieved: totalProductQuantity >= rule.minQty, current: activeGiftRule?.id === rule.id }"
+              :class="{ achieved: isRuleAchieved(rule), current: activeGiftRule?.id === rule.id }"
             >
-              {{ rule.minQty }}개 이상 ➔ 사은품 {{ rule.giftCount }}개
+              {{ formatRuleConditionLabel(rule) }} ➔ {{ formatRuleBenefitLabel(rule) }}
             </span>
+          </div>
+
+          <!-- 택1(OR) 구간 선택 버튼 (예: 3만원/3개 이상: 배송비 2,000원 할인 OR 사은품 1개) -->
+          <div v-if="isOrChoiceTier && activeGiftRule" class="benefit-choice-grid">
+            <button
+              type="button"
+              class="benefit-choice-btn"
+              :class="{ active: selectedTierChoice === 'shipping' }"
+              @click="selectedTierChoice = 'shipping'"
+            >
+              <span class="bc-icon">🚚</span>
+              <span class="bc-title">반값택배 무료 (일반택배 {{ (activeGiftRule.shippingDiscount || 0).toLocaleString() }}원 할인)</span>
+              <span class="bc-sub">결제 금액에서 바로 할인 적용</span>
+            </button>
+            <button
+              type="button"
+              class="benefit-choice-btn"
+              :class="{ active: selectedTierChoice === 'gift' }"
+              @click="selectedTierChoice = 'gift'"
+            >
+              <span class="bc-icon">🎁</span>
+              <span class="bc-title">핸드메이드 사은품 {{ activeGiftRule.giftCount }}개 받기</span>
+              <span class="bc-sub">아래 사은품 중 직접 선택</span>
+            </button>
           </div>
 
           <!-- 조건 달성 시 사은품 목록 표시 -->
@@ -1141,6 +1238,10 @@ const resetForNewOrder = () => {
           <div class="summary-line">
             <span>배송비 ({{ currentShipping.name }})</span>
             <span class="font-bold">+{{ currentShipping.cost.toLocaleString() }}원</span>
+          </div>
+          <div v-if="appliedShippingDiscount > 0" class="summary-line summary-discount-line">
+            <span>🎁 구매 혜택 배송비 할인</span>
+            <span class="font-bold">-{{ appliedShippingDiscount.toLocaleString() }}원</span>
           </div>
           <div class="summary-divider"></div>
           <div class="summary-line total-line">
@@ -3284,5 +3385,60 @@ const resetForNewOrder = () => {
   font-weight: 600;
   color: #9f1239;
   line-height: 1.45;
+}
+
+.benefit-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.benefit-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1.5px solid #f0dbe2;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.benefit-choice-btn.active {
+  border-color: #ff4d6d;
+  background: #fff4f7;
+  box-shadow: 0 4px 12px rgba(255, 77, 109, 0.14);
+}
+
+.bc-icon {
+  font-size: 1.15rem;
+}
+
+.bc-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #2b1f1d;
+  line-height: 1.3;
+  word-break: keep-all;
+}
+
+.bc-sub {
+  font-size: 0.72rem;
+  color: #8c7875;
+  font-weight: 600;
+}
+
+.summary-discount-line {
+  color: #e11d48;
+}
+
+@media (max-width: 520px) {
+  .benefit-choice-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -112,7 +112,10 @@ export interface GiftItem {
 export interface GiftRuleTier {
   id: string;
   minQty: number;
+  minAmount?: number;
   giftCount: number;
+  shippingDiscount?: number;
+  choiceMode?: "or" | "and";
 }
 
 export interface GiftConfig {
@@ -126,8 +129,8 @@ export const DEFAULT_GIFT_CONFIG: GiftConfig = {
     { id: "gift-2", name: "뜨개 꽃 키링", description: "가방이나 파우치에 달 수 있는 미니 꽃 키링", isActive: true },
   ],
   rules: [
-    { id: "rule-3", minQty: 3, giftCount: 1 },
-    { id: "rule-5", minQty: 5, giftCount: 3 },
+    { id: "rule-3", minQty: 3, minAmount: 30000, giftCount: 1, shippingDiscount: 2000, choiceMode: "or" },
+    { id: "rule-5", minQty: 5, minAmount: 50000, giftCount: 1, shippingDiscount: 4000, choiceMode: "and" },
   ],
 };
 
@@ -1972,12 +1975,15 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     shippingId: string;
     items: OrderItemEntry[];
     selectedGifts?: SelectedOrderGift[];
+    shippingDiscount?: number;
     depositorName?: string;
     memo?: string;
   }) => {
     const selectedShipping = shippingOptions.value.find((s) => s.id === orderInput.shippingId) || shippingOptions.value[0];
     const totalProductAmount = orderInput.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    const totalAmount = totalProductAmount + selectedShipping.cost;
+    const appliedDiscount = Math.min(selectedShipping.cost, Math.max(0, Number(orderInput.shippingDiscount) || 0));
+    const effectiveShippingCost = Math.max(0, selectedShipping.cost - appliedDiscount);
+    const totalAmount = totalProductAmount + effectiveShippingCost;
 
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, "");
@@ -1997,8 +2003,10 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       phone: orderInput.phone,
       address: orderInput.address,
       shippingId: selectedShipping.id,
-      shippingType: selectedShipping.name,
-      shippingCost: selectedShipping.cost,
+      shippingType: appliedDiscount > 0
+        ? `${selectedShipping.name} (혜택 -${appliedDiscount.toLocaleString()}원)`
+        : selectedShipping.name,
+      shippingCost: effectiveShippingCost,
       items: orderInput.items,
       selectedGifts: orderInput.selectedGifts || [],
       totalProductAmount,
@@ -3687,11 +3695,19 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     return true;
   };
 
-  // 🎁 사은품 카탈로그 및 수량별 증정 규칙 저장 (Supabase 클라우드 동기화)
+  // 🎁 사은품 카탈로그 및 수량/금액별 혜택 규칙 저장 (Supabase 클라우드 동기화)
   const updateGiftConfig = async (newConfig: GiftConfig) => {
     const cleanedRules = [...(newConfig.rules || [])]
-      .filter((r) => Number(r.minQty) > 0 && Number(r.giftCount) > 0)
-      .sort((a, b) => a.minQty - b.minQty);
+      .filter((r) => (Number(r.minQty) > 0 || Number(r.minAmount) > 0) && (Number(r.giftCount) > 0 || Number(r.shippingDiscount) > 0))
+      .map((r) => ({
+        ...r,
+        minQty: Math.max(0, Number(r.minQty) || 0),
+        minAmount: Math.max(0, Number(r.minAmount) || 0),
+        giftCount: Math.max(0, Number(r.giftCount) || 0),
+        shippingDiscount: Math.max(0, Number(r.shippingDiscount) || 0),
+        choiceMode: r.choiceMode === "or" ? ("or" as const) : ("and" as const),
+      }))
+      .sort((a, b) => (a.minAmount || a.minQty * 10000) - (b.minAmount || b.minQty * 10000));
 
     giftConfig.value = {
       gifts: JSON.parse(JSON.stringify(newConfig.gifts || [])),
