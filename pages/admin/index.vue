@@ -96,6 +96,96 @@ const handlePermanentDeleteTrashedProduct = (productId: string, name: string) =>
   );
 };
 
+// ↕️ 상품 진열 순서 변경 모드
+const isProductReorderMode = ref(false);
+const reorderProductIds = ref<string[]>([]);
+const draggedProductIndex = ref<number | null>(null);
+const isSavingProductOrder = ref(false);
+
+const displayedAdminProducts = computed(() => {
+  if (!isProductReorderMode.value) return store.products;
+  const map = new Map(store.products.map((p) => [p.id, p]));
+  const list = reorderProductIds.value
+    .map((id) => map.get(id))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  for (const p of store.products) {
+    if (!reorderProductIds.value.includes(p.id)) list.push(p);
+  }
+  return list;
+});
+
+const enterProductReorderMode = () => {
+  reorderProductIds.value = store.products.map((p) => p.id);
+  isProductReorderMode.value = true;
+};
+
+const cancelProductReorderMode = () => {
+  isProductReorderMode.value = false;
+  reorderProductIds.value = [];
+  draggedProductIndex.value = null;
+};
+
+const moveProductInOrder = (idx: number, delta: number) => {
+  const nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= reorderProductIds.value.length) return;
+  const arr = [...reorderProductIds.value];
+  const [moved] = arr.splice(idx, 1);
+  arr.splice(nextIdx, 0, moved);
+  reorderProductIds.value = arr;
+};
+
+const moveProductToTop = (idx: number) => {
+  if (idx <= 0 || idx >= reorderProductIds.value.length) return;
+  const arr = [...reorderProductIds.value];
+  const [moved] = arr.splice(idx, 1);
+  arr.unshift(moved);
+  reorderProductIds.value = arr;
+};
+
+const sortDraftByNewest = () => {
+  const getTs = (p: any) => {
+    if (p.createdAt) {
+      const t = Date.parse(p.createdAt);
+      if (!Number.isNaN(t)) return t;
+    }
+    const m = String(p.id || "").match(/(\d{10,13})/);
+    return m ? Number(m[1]) : 0;
+  };
+  const sorted = [...store.products].sort((a, b) => getTs(b) - getTs(a));
+  reorderProductIds.value = sorted.map((p) => p.id);
+  store.showToast("최신 등록 순으로 미리 정렬했습니다. '순서 저장'을 눌러 반영하세요!");
+};
+
+const onProductDragStart = (idx: number) => {
+  if (!isProductReorderMode.value) return;
+  draggedProductIndex.value = idx;
+};
+
+const onProductDrop = (targetIdx: number) => {
+  if (!isProductReorderMode.value || draggedProductIndex.value === null) return;
+  const fromIdx = draggedProductIndex.value;
+  draggedProductIndex.value = null;
+  if (fromIdx === targetIdx) return;
+  const arr = [...reorderProductIds.value];
+  const [moved] = arr.splice(fromIdx, 1);
+  arr.splice(targetIdx, 0, moved);
+  reorderProductIds.value = arr;
+};
+
+const saveProductOrder = async () => {
+  if (isSavingProductOrder.value) return;
+  isSavingProductOrder.value = true;
+  try {
+    const ok = await store.updateProductsOrder(reorderProductIds.value);
+    if (ok) {
+      isProductReorderMode.value = false;
+      reorderProductIds.value = [];
+    }
+  } finally {
+    isSavingProductOrder.value = false;
+  }
+};
+
 const handleResetProducts = () => {
   store.showConfirm(
     "운영 DB(Supabase)에 저장된 최신 상품 목록을 다시 불러와 복원할까요?",
@@ -2052,6 +2142,16 @@ const handleLogout = () => {
             </button>
             <button
               type="button"
+              class="btn-reorder-toggle"
+              :class="{ active: isProductReorderMode }"
+              @click="isProductReorderMode ? cancelProductReorderMode() : enterProductReorderMode()"
+              title="상품 진열 순서 변경"
+            >
+              <i class="material-icons">swap_vert</i>
+              <span>{{ isProductReorderMode ? "순서 변경 중" : "순서 변경" }}</span>
+            </button>
+            <button
+              type="button"
               class="btn-reset-prods"
               @click="handleResetProducts"
               title="운영 DB(Supabase)에 저장된 상품 목록 다시 불러오기"
@@ -2116,18 +2216,50 @@ const handleLogout = () => {
           </div>
         </div>
 
+        <!-- ↕️ 상품 진열 순서 변경 컨트롤 바 -->
+        <div v-if="isProductReorderMode" class="reorder-mode-bar">
+          <div class="reorder-bar-info">
+            <span class="reorder-bar-title">↕️ 상품 진열 순서 변경</span>
+            <span class="reorder-bar-desc">카드를 드래그하거나 ◀ / ▶ 버튼으로 순서를 정한 뒤 저장해 주세요.</span>
+          </div>
+          <div class="reorder-bar-actions">
+            <button type="button" class="btn-reorder-newest" @click="sortDraftByNewest">
+              🕒 최신순 정렬
+            </button>
+            <button type="button" class="btn-reorder-cancel" @click="cancelProductReorderMode">
+              취소
+            </button>
+            <button
+              type="button"
+              class="btn-reorder-save"
+              :disabled="isSavingProductOrder"
+              @click="saveProductOrder"
+            >
+              {{ isSavingProductOrder ? "저장 중..." : "💾 순서 저장" }}
+            </button>
+          </div>
+        </div>
+
         <!-- 상품 목록 그리드 (2번 이미지와 100% 일치하는 카드 레이아웃) -->
         <div class="admin-products-grid">
           <div
-            v-for="prod in store.products"
+            v-for="(prod, prodIdx) in displayedAdminProducts"
             :key="prod.id"
             class="admin-prod-card"
-            :class="{ 'is-hidden-prod': prod.isActive === false }"
+            :class="{ 'is-hidden-prod': prod.isActive === false, 'is-reorder-card': isProductReorderMode }"
+            :draggable="isProductReorderMode"
+            @dragstart="onProductDragStart(prodIdx)"
+            @dragover.prevent
+            @drop="onProductDrop(prodIdx)"
           >
             <!-- 상품 썸네일 & 뱃지 -->
-            <div class="prod-card-thumb-wrap" @click="openEditProductModal(prod)">
+            <div class="prod-card-thumb-wrap" @click="!isProductReorderMode && openEditProductModal(prod)">
               <img :src="prod.image" :alt="prod.name" class="prod-card-thumb" loading="lazy" decoding="async" />
+              <span v-if="isProductReorderMode" class="prod-order-badge font-mono">
+                #{{ prodIdx + 1 }}
+              </span>
               <span
+                v-else
                 class="prod-badge-tag"
                 :style="{ backgroundColor: prod.badgeColor || '#ff4d6d' }"
               >
@@ -2155,6 +2287,31 @@ const handleLogout = () => {
               </div>
 
               <p class="prod-card-desc">{{ prod.description }}</p>
+
+              <!-- ↕️ 순서 변경 모드일 때 이동 버튼 표시 -->
+              <div v-if="isProductReorderMode" class="prod-reorder-controls">
+                <button
+                  type="button"
+                  class="btn-order-step"
+                  :disabled="prodIdx === 0"
+                  @click="moveProductInOrder(prodIdx, -1)"
+                  title="앞으로 이동"
+                >◀</button>
+                <button
+                  type="button"
+                  class="btn-order-top"
+                  :disabled="prodIdx === 0"
+                  @click="moveProductToTop(prodIdx)"
+                  title="맨 앞으로 이동"
+                >맨앞</button>
+                <button
+                  type="button"
+                  class="btn-order-step"
+                  :disabled="prodIdx === displayedAdminProducts.length - 1"
+                  @click="moveProductInOrder(prodIdx, 1)"
+                  title="뒤로 이동"
+                >▶</button>
+              </div>
 
               <!-- 카드 액션 버튼들 -->
               <div class="prod-card-actions">
@@ -8335,5 +8492,144 @@ input:checked + .slider:before {
   font-weight: 800;
   background: #fff8fa;
   color: #be123c;
+}
+
+/* ↕️ 상품 순서 변경 모드 */
+.btn-reorder-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1.5px solid #ffd6e2;
+  background: #fff5f8;
+  color: #d6336c;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-reorder-toggle.active {
+  background: #ff4d6d;
+  border-color: #ff4d6d;
+  color: #ffffff;
+}
+
+.btn-reorder-toggle .material-icons {
+  font-size: 17px;
+}
+
+.reorder-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: #fff5f8;
+  border: 1.5px solid #ffb3c6;
+}
+
+.reorder-bar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reorder-bar-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #9f1239;
+}
+
+.reorder-bar-desc {
+  font-size: 0.76rem;
+  color: #881337;
+  font-weight: 600;
+}
+
+.reorder-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-reorder-newest,
+.btn-reorder-cancel,
+.btn-reorder-save {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-reorder-newest {
+  border: 1px solid #fed7aa;
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.btn-reorder-cancel {
+  border: 1px solid #e2d5c8;
+  background: #ffffff;
+  color: #6b5a56;
+}
+
+.btn-reorder-save {
+  border: none;
+  background: linear-gradient(135deg, #ff7096 0%, #ff4d6d 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(255, 77, 109, 0.22);
+}
+
+.btn-reorder-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.admin-prod-card.is-reorder-card {
+  cursor: grab;
+  border-color: #ffb3c6;
+}
+
+.prod-order-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(43, 31, 29, 0.84);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.prod-reorder-controls {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.btn-order-step,
+.btn-order-top {
+  padding: 7px 6px;
+  border-radius: 10px;
+  border: 1.5px solid #ffd6e2;
+  background: #fff8fa;
+  color: #be123c;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-order-step:disabled,
+.btn-order-top:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 </style>

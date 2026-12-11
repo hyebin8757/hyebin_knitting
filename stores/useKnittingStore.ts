@@ -84,6 +84,8 @@ export interface ProductItem {
   noSoloPurchase?: boolean; // 🔒 단독 구매 불가 여부 (다른 일반 상품과 함께 주문해야 함)
   minOrderQty?: number;     // 🔒 최소 총 주문 수량 조건 (예: 3이면 전체 주문 수량 3개 이상일 때만 구매 가능)
   requiredOtherQty?: number; // 🔒 선행 구매 조건 (다른 일반 상품 N개 이상 담았을 때만 선택하여 구매 가능: 1개 이상 / 2개 이상 등)
+  orderNum?: number;        // ↕️ 진열 순서 (작을수록 앞쪽 노출)
+  createdAt?: string;       // 🕒 등록 시각 (기본 최신순 정렬용)
 }
 
 export interface OrderItemEntry {
@@ -1120,7 +1122,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       try {
         // 상품 메타(id, updated_at), 공지/설정, 상점 계좌/알림 설정을 동시에 병렬 조회 (Base64 이미지 중복 다운로드 원천 차단)
         const [prodMetaRes, noticeRes, settingRes] = await Promise.all([
-          client.from("knitting_products").select("id, updated_at").order("order_num", { ascending: true }),
+          client.from("knitting_products").select("id, updated_at, order_num").order("order_num", { ascending: true }).order("created_at", { ascending: false }),
           client.from("knitting_site_notices").select("*").eq("id", "main_notices").maybeSingle(),
           client
             .from("knitting_settings")
@@ -1212,7 +1214,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
 
         const pMeta = prodMetaRes?.data;
         const nextMetaSig = Array.isArray(pMeta)
-          ? pMeta.map((r: any) => `${r.id}:${r.updated_at || ""}`).join("|")
+          ? pMeta.map((r: any) => `${r.id}:${r.updated_at || ""}:${r.order_num ?? 0}`).join("|")
           : "";
         const cachedMetaSig = typeof window !== "undefined" ? localStorage.getItem("knitting_products_meta_sig") : null;
         const hasLocalProductCache =
@@ -1230,7 +1232,8 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           const prodRes = await client
             .from("knitting_products")
             .select("*")
-            .order("order_num", { ascending: true });
+            .order("order_num", { ascending: true })
+            .order("created_at", { ascending: false });
           pData = prodRes?.data || null;
         }
 
@@ -1325,6 +1328,8 @@ export const useKnittingStore = defineStore("knittingStore", () => {
               requiredOtherQty: (row.required_other_qty !== undefined && row.required_other_qty !== null)
                 ? Number(row.required_other_qty)
                 : (cloudRestrictions?.[row.id]?.requiredOtherQty ?? existingLocal?.requiredOtherQty ?? 0),
+              orderNum: Number(row.order_num) || 0,
+              createdAt: row.created_at || "",
             };
           });
           hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
@@ -2962,12 +2967,16 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       : (productData.image ? [productData.image] : []);
     const mainImage = rawImages[0] || productData.image || "/images/products/apple.jpg";
 
+    const minOrderNum = products.value.reduce((m, p) => Math.min(m, Number(p.orderNum) || 0), 0);
+    const newOrderNum = minOrderNum - 1;
     const newProduct: ProductItem = {
       id,
       ...productData,
       isActive: productData.isActive !== false,
       image: mainImage,
       images: rawImages.length > 0 ? rawImages : [mainImage],
+      orderNum: newOrderNum,
+      createdAt: new Date().toISOString(),
     };
     products.value.unshift(newProduct);
     hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
@@ -2994,7 +3003,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           no_solo_purchase: Boolean(newProduct.noSoloPurchase),
           min_order_qty: Number(newProduct.minOrderQty) || 0,
           required_other_qty: Number(newProduct.requiredOtherQty) || 0,
-          order_num: 0,
+          order_num: newOrderNum,
         };
         const { error } = await client.from("knitting_products").insert(payload);
         if (error) {
@@ -3297,7 +3306,8 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       const { data: pData, error } = await client
         .from("knitting_products")
         .select("*")
-        .order("order_num", { ascending: true });
+        .order("order_num", { ascending: true })
+        .order("created_at", { ascending: false });
 
       if (error || !pData || pData.length === 0) {
         console.warn("[Supabase] forceRefreshProductsFromSupabase failed:", error);
@@ -3333,13 +3343,15 @@ export const useKnittingStore = defineStore("knittingStore", () => {
           noSoloPurchase: Boolean(row.no_solo_purchase),
           minOrderQty: Number(row.min_order_qty) || 0,
           requiredOtherQty: Number(row.required_other_qty) || 0,
+          orderNum: Number(row.order_num) || 0,
+          createdAt: row.created_at || "",
         };
       });
 
       hiddenProductIds.value = products.value.filter((p) => p.isActive === false).map((p) => p.id);
       safeSetItem("knitting_products", products.value);
       safeSetItem("knitting_hidden_product_ids", hiddenProductIds.value);
-      const nextMetaSig = pData.map((r: any) => `${r.id}:${r.updated_at || ""}`).join("|");
+      const nextMetaSig = pData.map((r: any) => `${r.id}:${r.updated_at || ""}:${r.order_num ?? 0}`).join("|");
       if (typeof window !== "undefined" && nextMetaSig) {
         localStorage.setItem("knitting_products_meta_sig", nextMetaSig);
       }
@@ -3351,6 +3363,53 @@ export const useKnittingStore = defineStore("knittingStore", () => {
       showToast("상품 복원 중 오류가 발생했습니다.", "error");
       return false;
     }
+  };
+
+  // ↕️ 관리자 전용: 상품 진열 순서 변경 저장 (Supabase order_num 동기화)
+  const updateProductsOrder = async (orderedIds: string[]): Promise<boolean> => {
+    const map = new Map(products.value.map((p) => [p.id, p]));
+    const reordered: ProductItem[] = [];
+    for (const id of orderedIds) {
+      const item = map.get(id);
+      if (item) {
+        reordered.push(item);
+        map.delete(id);
+      }
+    }
+    for (const leftover of map.values()) {
+      reordered.push(leftover);
+    }
+
+    const nowIso = new Date().toISOString();
+    products.value = reordered.map((p, idx) => ({
+      ...p,
+      orderNum: idx,
+    }));
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("knitting_products_meta_sig");
+    }
+    saveToLocalStorage();
+
+    try {
+      const client = getSupabase();
+      if (client) {
+        await Promise.all(
+          products.value.map((p, idx) =>
+            client
+              .from("knitting_products")
+              .update({ order_num: idx, updated_at: nowIso })
+              .eq("id", p.id)
+          )
+        );
+      }
+    } catch (e) {
+      console.warn("Supabase updateProductsOrder failed", e);
+      showToast("순서 저장 중 DB 오류가 발생했습니다.", "error");
+      return false;
+    }
+
+    showToast("상품 진열 순서가 저장되었습니다! ↕️");
+    return true;
   };
 
   // 🛍️ 관리자 전용: 기본 상품으로 복구 (이제 운영 DB 기준 복원으로 동작)
@@ -3805,6 +3864,7 @@ export const useKnittingStore = defineStore("knittingStore", () => {
     updateProduct,
     toggleProductActive,
     deleteProduct,
+    updateProductsOrder,
     restoreTrashedProduct,
     permanentlyDeleteTrashedProduct,
     purgeExpiredTrashProducts,
